@@ -5,6 +5,7 @@ import classesRouter from './routes/classes.js';
 import notesRouter from './routes/notes.js';
 import chatRouter from './routes/chat.js';
 import foldersRouter from './routes/folders.js';
+import flashcardsRouter from './routes/flashcards.js';
 import { requireAuth } from './middleware/auth.js';
 import { aiRateLimit, apiRateLimit, uploadRateLimit } from './middleware/rateLimits.js';
 
@@ -26,6 +27,9 @@ app.use('/api/classes', classesRouter);
 app.use('/api/notes', uploadRateLimit, notesRouter);
 app.use('/api/chat', aiRateLimit, chatRouter);
 app.use('/api/folders', foldersRouter);
+// Building a set calls the model, so only that route gets the stricter limit.
+app.use('/api/flashcards/sets', aiRateLimit);
+app.use('/api/flashcards', flashcardsRouter);
 
 
 app.listen(PORT, () => {
