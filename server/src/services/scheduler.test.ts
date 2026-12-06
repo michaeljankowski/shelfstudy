@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
-  buildSet, chooseSetSize, currentCard, newCard, nextInterval, priority, recall, review,
+  buildSet, chooseSetSize, currentCard, newCard, nextInterval, priority, reaskGap, recall, review,
   sessionDone, startSession, submitAnswer, urgency,
   type CardState, type Grade, type NoteInfo, type SetCard,
 } from './scheduler.js';
@@ -220,6 +220,10 @@ describe('session', () => {
     const third = submitAnswer(second.session, 'good');
     expect(third.session.queue).toEqual([1]);
     expect(third.firstAnswer).toBe(true);
+  });
+
+  it('gives 3 for the first miss and 2 after that', () => {
+    expect([reaskGap(1), reaskGap(2), reaskGap(5)]).toEqual([3, 2, 2]);
   });
 
   it('keeps a lone missed card in the queue', () => {

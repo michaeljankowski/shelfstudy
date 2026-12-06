@@ -12,6 +12,13 @@ async function ownsFolder(folderId: unknown, ownerId: string) {
   return Boolean(data);
 }
 
+// A date like 2026-12-15 that really exists.
+function isCalendarDate(value: unknown): value is string {
+  if (typeof value !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(value)) return false;
+  const date = new Date(`${value}T00:00:00Z`);
+  return !Number.isNaN(date.getTime()) && date.toISOString().startsWith(value);
+}
+
 router.get('/', async (req, res) => {
   try {
     const ownerId = authenticatedUserId(req);
@@ -80,16 +87,20 @@ router.put('/:id', async (req, res) => {
   try {
     const ownerId = authenticatedUserId(req);
     const { id } = req.params;
-    const { name, folder_id } = req.body;
+    const { name, folder_id, exam_date } = req.body;
 
     if (name !== undefined && typeof name !== 'string') {
       return res.status(400).json({ error: 'Class name must be a string' });
+    }
+    if (exam_date !== undefined && exam_date !== null && !isCalendarDate(exam_date)) {
+      return res.status(400).json({ error: 'exam_date must be a date like 2026-12-15, or null' });
     }
     if (!(await ownsFolder(folder_id, ownerId))) return res.status(404).json({ error: 'Folder not found' });
 
     const update: Record<string, unknown> = {};
     if (name !== undefined) update.name = name;
     if (folder_id !== undefined) update.folder_id = folder_id;
+    if (exam_date !== undefined) update.exam_date = exam_date;
 
     const { data, error } = await supabase
       .from('classes')

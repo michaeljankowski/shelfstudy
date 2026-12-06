@@ -1,8 +1,7 @@
-// Flashcard scheduler. Plain functions, no database and no network.
-// Time is in days and can be a fraction, so the same code works for minutes and for weeks.
-// Each card has a stability S (days until the chance of remembering falls to 90%)
-// and a difficulty D (1 to 10). A deadline only matters when there is an exam
-// or the prompt names one. Without a deadline nothing special happens.
+// My flashcard scheduler. Plain functions, no database, no network.
+// Time is in days (can be a fraction).
+// S = stability: days until recall falls to 90%. D = difficulty, 1 to 10.
+// A deadline only matters when the class has an exam date.
 
 export type Grade = 'again' | 'hard' | 'good' | 'easy';
 
@@ -10,20 +9,20 @@ export interface SchedulerConfig {
   startStability: number;
   startDifficulty: number;
   growth: number;
-  lateBonus: number;               // extra growth when a card is reviewed late
-  forgetMultiplier: number;        // S is multiplied by this when the card is forgotten
+  lateBonus: number;               // K: extra growth for a late review
+  forgetMultiplier: number;        // S times this when forgotten
   minStability: number;
   gradeMultiplier: { hard: number; good: number; easy: number };
   difficultyStep: Record<Grade, number>;
   targetRecall: number;
-  struggledBelow: number;          // a card is "struggled" when recall is under this
+  struggledBelow: number;          // struggled = recall under this
   minIntervalDays: number;
   deadline: { windowDays: number; targetRise: number; weight: number };
   set: {
     defaultSize: number;
     minSize: number;
-    maxSize: number;               // most a prompt can ask for
-    contentMaxSize: number;        // most we pick on our own from the amount of content
+    maxSize: number;               // max when the prompt asks for a size
+    contentMaxSize: number;        // max when size comes from the content
     charsPerCard: number;
     mix: { struggled: number; unasked: number; due: number };
   };
@@ -57,15 +56,15 @@ export const DEFAULT_CONFIG: SchedulerConfig = {
 export interface CardState {
   S: number;
   D: number;
-  last: number;               // day of the last review (or when the card was made)
-  due: number;                // day the card is due
+  last: number;               // day of last review (or day made)
+  due: number;                // day it is due
   reps: number;
   lapses: number;
-  lastLapse: number | null;   // day of the last time it was forgotten
-  onExam: boolean;            // true only if the student said this card is on the exam
+  lastLapse: number | null;   // day it was last forgotten
+  onExam: boolean;            // card is on the exam
 }
 
-// A new card starts at the starting stability. Its first answer is treated like a review right away.
+// New card starts at the starting S. Its first answer is a normal review.
 export function newCard(now: number, onExam = false, config = DEFAULT_CONFIG): CardState {
   return {
     S: config.startStability,
@@ -79,27 +78,27 @@ export function newCard(now: number, onExam = false, config = DEFAULT_CONFIG): C
   };
 }
 
-// Chance of remembering the card right now.
+// R: chance of remembering the card now.
 export function recall(card: CardState, now: number): number {
   return Math.pow(0.9, Math.max(0, now - card.last) / card.S);
 }
 
-// 0 with no deadline or for a card that is not on the exam. Rises from 0 to 1 over the last window.
+// u: 0 with no exam or an off-exam card. Rises to 1 over the last 21 days.
 export function urgency(card: CardState, now: number, deadline: number | undefined, config = DEFAULT_CONFIG): number {
   if (deadline === undefined || !card.onExam) return 0;
   return Math.min(1, Math.max(0, 1 - (deadline - now) / config.deadline.windowDays));
 }
 
-// Days until the card should be seen again.
+// Days until the next review: when R falls to the target.
 export function nextInterval(card: CardState, now: number, deadline?: number, config = DEFAULT_CONFIG): number {
   const target = config.targetRecall + config.deadline.targetRise * urgency(card, now, deadline, config);
   let days = (card.S * Math.log(target)) / Math.log(0.9);
-  // an exam card has to come back before the deadline
+  // exam card is due at least a day before the exam
   if (deadline !== undefined && card.onExam) days = Math.min(days, deadline - now - 1);
   return Math.max(config.minIntervalDays, days);
 }
 
-// Returns the card after one answer. The old card is not changed.
+// Card after one answer (old card is not changed).
 export function review(card: CardState, grade: Grade, now: number, deadline?: number, config = DEFAULT_CONFIG): CardState {
   const R = recall(card, now);
   const next: CardState = { ...card, reps: card.reps + 1, last: now };
@@ -118,7 +117,7 @@ export function review(card: CardState, grade: Grade, now: number, deadline?: nu
   return next;
 }
 
-// Higher is shown earlier. Cards most likely forgotten first, exam cards count more as the deadline nears.
+// Higher = shown first. Most likely forgotten first, exam cards weigh more near the exam.
 export function priority(card: CardState, now: number, deadline?: number, config = DEFAULT_CONFIG): number {
   const weight = 1 + (config.deadline.weight - 1) * urgency(card, now, deadline, config);
   return weight * (1 - recall(card, now));
@@ -133,17 +132,17 @@ export interface SetCard extends CardState {
 
 export interface NoteInfo {
   id: number;
-  unaskedCapacity: number;   // how many more cards could still be made from this note
+  unaskedCapacity: number;   // cards still left to make from this note
   onExam?: boolean;
 }
 
 export interface SetPlan {
-  reuse: number[];                                  // ids of existing cards, struggled first, then due
-  generate: { noteId: number; count: number }[];    // new cards to make, by note
+  reuse: number[];                                  // existing card ids, struggled first, then due
+  generate: { noteId: number; count: number }[];    // new cards to make per note
   size: number;
 }
 
-// The set size comes from the prompt if it names one, otherwise from the amount of content.
+// Set size: from the prompt if it gives one, else from how much content there is, else the default.
 export function chooseSetSize(requested?: number, contentChars?: number, config = DEFAULT_CONFIG): number {
   const { minSize, maxSize, contentMaxSize, charsPerCard, defaultSize } = config.set;
   const clamp = (n: number, hi: number) => Math.min(hi, Math.max(minSize, Math.round(n)));
@@ -154,9 +153,8 @@ export function chooseSetSize(requested?: number, contentChars?: number, config 
   return defaultSize;
 }
 
-// Picks what goes in the next set: cards the student struggled with (recall under 80%),
-// material that has not been asked yet, and cards due for review. A short pool is filled from
-// material not asked yet. If that runs out too, from the cards left in the other pools.
+// Picks the next set: struggled (R < 0.8), not asked yet, due. 40/40/20.
+// A short pool is filled from not-asked-yet, then from leftover struggled and due cards.
 export function buildSet(
   input: { cards: SetCard[]; notes: NoteInfo[]; size: number; now: number; deadline?: number },
   config = DEFAULT_CONFIG,
@@ -181,14 +179,14 @@ export function buildSet(
   const unaskedWanted = wantUnasked + (wantStruggled - takeStruggled) + (wantDue - takeDue);
   const takeUnasked = Math.min(unaskedWanted, unaskedTotal);
 
-  // unasked material ran out, so use cards left in the other pools
+  // not-asked-yet ran out: use leftover struggled, then due
   let short = unaskedWanted - takeUnasked;
   const moreStruggled = Math.min(short, struggled.length - takeStruggled);
   takeStruggled += moreStruggled;
   short -= moreStruggled;
   takeDue += Math.min(short, due.length - takeDue);
 
-  // spread the new cards over the notes, one at a time
+  // spread new cards over the notes, one at a time
   const counts = new Map<number, number>();
   let left = takeUnasked;
   while (left > 0) {
@@ -213,9 +211,14 @@ export function buildSet(
 // ---------- one study session ----------
 
 export interface Session {
-  queue: number[];                  // card ids still to answer, the first one is on screen
-  answered: number[];               // ids that already had their first answer
-  misses: Record<number, number>;   // times each card was missed in this session
+  queue: number[];                  // card ids left, first one is on screen
+  answered: number[];               // ids already answered once
+  misses: Record<number, number>;   // misses per card this session
+}
+
+// Cards later a missed card comes back: 3 after the first miss, then 2.
+export function reaskGap(missesInSession: number, config = DEFAULT_CONFIG): number {
+  return missesInSession <= 1 ? config.session.firstReaskGap : config.session.laterReaskGap;
 }
 
 export function startSession(cardIds: number[]): Session {
@@ -226,9 +229,8 @@ export function currentCard(session: Session): number | undefined {
   return session.queue[0];
 }
 
-// A missed card comes back a few cards later. A right answer lets it leave the set.
-// firstAnswer is true only for the first answer to a card in this session. Only that answer
-// should change the card with review(), so one bad card does not shrink its stability again and again.
+// Missed card goes back in the queue. A right answer lets it leave.
+// firstAnswer: only the first answer to a card runs review(), so one miss can't keep shrinking S.
 export function submitAnswer(session: Session, grade: Grade, config = DEFAULT_CONFIG): { session: Session; firstAnswer: boolean } {
   const id = session.queue[0];
   if (id === undefined) return { session, firstAnswer: false };
@@ -239,8 +241,7 @@ export function submitAnswer(session: Session, grade: Grade, config = DEFAULT_CO
 
   if (grade === 'again') {
     misses[id] = (misses[id] ?? 0) + 1;
-    const gap = misses[id] === 1 ? config.session.firstReaskGap : config.session.laterReaskGap;
-    rest.splice(Math.min(gap, rest.length), 0, id);
+    rest.splice(Math.min(reaskGap(misses[id], config), rest.length), 0, id);
   }
   return {
     session: { queue: rest, answered: firstAnswer ? [...session.answered, id] : session.answered, misses },
