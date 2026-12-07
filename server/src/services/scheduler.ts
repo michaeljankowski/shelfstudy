@@ -58,7 +58,7 @@ export interface CardState {
   D: number;
   last: number;               // day of last review (or day made)
   due: number;                // day it is due
-  reps: number;
+  reps: number;               // 0 = never answered (made, but not seen yet)
   lapses: number;
   lastLapse: number | null;   // day it was last forgotten
   onExam: boolean;            // card is on the exam
@@ -78,8 +78,9 @@ export function newCard(now: number, onExam = false, config = DEFAULT_CONFIG): C
   };
 }
 
-// R: chance of remembering the card now.
+// R: chance of remembering the card now. A card never answered has nothing to forget, so R stays 1.
 export function recall(card: CardState, now: number): number {
+  if (card.reps === 0) return 1;
   return Math.pow(0.9, Math.max(0, now - card.last) / card.S);
 }
 
@@ -154,6 +155,7 @@ export function chooseSetSize(requested?: number, contentChars?: number, config 
 }
 
 // Picks the next set: struggled (R < 0.8), not asked yet, due. 40/40/20.
+// Not asked yet = made but never answered cards first, then new material.
 // A short pool is filled from not-asked-yet, then from leftover struggled and due cards.
 export function buildSet(
   input: { cards: SetCard[]; notes: NoteInfo[]; size: number; now: number; deadline?: number },
@@ -162,12 +164,14 @@ export function buildSet(
   const { cards, notes, size, now, deadline } = input;
   const byPriority = (a: SetCard, b: SetCard) => priority(b, now, deadline, config) - priority(a, now, deadline, config) || a.id - b.id;
 
-  const struggled = cards.filter((c) => recall(c, now) < config.struggledBelow).sort(byPriority);
-  const due = cards.filter((c) => recall(c, now) >= config.struggledBelow && now >= c.due).sort(byPriority);
+  const unseen = cards.filter((c) => c.reps === 0).sort((a, b) => a.id - b.id);
+  const seen = cards.filter((c) => c.reps > 0);
+  const struggled = seen.filter((c) => recall(c, now) < config.struggledBelow).sort(byPriority);
+  const due = seen.filter((c) => recall(c, now) >= config.struggledBelow && now >= c.due).sort(byPriority);
   const open = notes
     .filter((n) => n.unaskedCapacity > 0)
     .sort((a, b) => Number(deadline !== undefined && !!b.onExam) - Number(deadline !== undefined && !!a.onExam) || b.unaskedCapacity - a.unaskedCapacity || a.id - b.id);
-  const unaskedTotal = open.reduce((sum, n) => sum + n.unaskedCapacity, 0);
+  const unaskedTotal = unseen.length + open.reduce((sum, n) => sum + n.unaskedCapacity, 0);
 
   const { mix } = config.set;
   const wantStruggled = Math.round(size * mix.struggled);
@@ -186,9 +190,13 @@ export function buildSet(
   short -= moreStruggled;
   takeDue += Math.min(short, due.length - takeDue);
 
+  // unseen cards go first, only the rest has to be made
+  const takeUnseen = Math.min(takeUnasked, unseen.length);
+  const takeNew = takeUnasked - takeUnseen;
+
   // spread new cards over the notes, one at a time
   const counts = new Map<number, number>();
-  let left = takeUnasked;
+  let left = takeNew;
   while (left > 0) {
     let gave = false;
     for (const note of open) {
@@ -203,9 +211,9 @@ export function buildSet(
     if (!gave) break;
   }
 
-  const reuse = [...struggled.slice(0, takeStruggled), ...due.slice(0, takeDue)].map((c) => c.id);
+  const reuse = [...struggled.slice(0, takeStruggled), ...due.slice(0, takeDue), ...unseen.slice(0, takeUnseen)].map((c) => c.id);
   const generate = open.filter((n) => counts.has(n.id)).map((n) => ({ noteId: n.id, count: counts.get(n.id)! }));
-  return { reuse, generate, size: reuse.length + takeUnasked };
+  return { reuse, generate, size: reuse.length + takeNew };
 }
 
 // ---------- one study session ----------
