@@ -146,6 +146,15 @@ describe('POST /api/flashcards/:id/review', () => {
     expect(new Date(response.body.dueAt).getTime()).toBeGreaterThan(Date.parse(NOW));
   });
 
+  it('treats the first answer to a card from an abandoned set like a first look, however late it is', async () => {
+    db.flashcards[0] = card({ reps: 0, stability: 1, last_reviewed_at: daysAgo(5), due_at: daysAgo(4) });
+    const response = await review('user-a', 1, { grade: 'good', sessionId: SESSION });
+    expect(response.body.counted).toBe(true);
+    expect(db.flashcards[0].stability).toBeCloseTo(1.6, 5);   // same as answering it the day it was made
+    expect(db.flashcards[0].reps).toBe(1);
+    expect(db.review_log[0].recall_before).toBe(1);
+  });
+
   it('only lets the first answer in a set change the card', async () => {
     await review('user-a', 1, { grade: 'again', sessionId: SESSION });
     const stabilityAfterFirst = db.flashcards[0].stability;
@@ -286,6 +295,15 @@ describe('POST /api/flashcards/sets', () => {
     expect(response.body.cards[0]).toEqual({ id: 7, front: 'Hard one', back: 'Back' });
     expect(response.body.cards).toHaveLength(20);
     expect(generateFlashcards).toHaveBeenCalledWith(10, 'user-a', expect.objectContaining({ numCards: 19, excludeFronts: ['Hard one'] }));
+  });
+
+  it('serves a card from an abandoned set before making new ones', async () => {
+    // made yesterday in a set that was never opened, so it was never answered
+    db.flashcards = [card({ id: 8, front: 'Unseen', reps: 0, stability: 1, last_reviewed_at: daysAgo(1), due_at: NOW })];
+    const response = await build('user-a', { classId: 10 });
+    expect(response.body.cards[0]).toEqual({ id: 8, front: 'Unseen', back: 'Back' });
+    expect(response.body.cards).toHaveLength(20);
+    expect(generateFlashcards).toHaveBeenCalledWith(10, 'user-a', expect.objectContaining({ numCards: 19 }));
   });
 
   it('never uses another users card, even one that carries this class id', async () => {

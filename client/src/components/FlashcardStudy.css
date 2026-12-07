@@ -15,6 +15,18 @@
 .flashcard-config input:focus { outline:3px solid rgba(var(--accent-rgb),.22); border-color:var(--accent); }
 .flashcard-config button { min-height:44px; display:inline-flex; align-items:center; justify-content:center; gap:7px; padding:9px 16px; border:0; border-radius:10px; background:var(--accent); color:var(--bg-primary); font:inherit; white-space:nowrap; }
 .flashcard-config button:disabled { opacity:.5; cursor:not-allowed; }
+.flashcard-config-note { color:var(--text-muted); font-size:.78rem; font-weight:400; }
+.flashcard-exam { width:min(760px,100%); display:flex; flex-wrap:wrap; align-items:center; gap:8px 16px; color:var(--text-secondary); font-size:.85rem; }
+.flashcard-exam label { display:flex; align-items:center; gap:10px; font-weight:600; }
+.flashcard-exam input { min-height:44px; padding:9px 12px; border:1px solid var(--border); border-radius:10px; background:var(--bg-primary); color:var(--text-primary); font:inherit; }
+.flashcard-exam input:focus { outline:3px solid rgba(var(--accent-rgb),.22); border-color:var(--accent); }
+.flashcard-exam p { margin:0; }
+.flashcard-grades { width:min(680px,100%); display:grid; grid-template-columns:repeat(4,1fr); gap:10px; }
+.flashcard-grades.pending { visibility:hidden; }
+.flashcard-grades button { min-height:48px; border:1px solid var(--border); border-radius:12px; background:transparent; color:var(--text-primary); font:inherit; }
+.flashcard-grades button:hover:not(:disabled) { border-color:var(--accent); color:var(--accent); }
+.flashcard-grades button:disabled { opacity:.5; cursor:not-allowed; }
+.flashcard-answer-error { margin:0; color:var(--text-secondary); }
 .flashcard-study-state { max-width:480px; display:flex; flex-direction:column; align-items:center; gap:10px; text-align:center; color:var(--text-secondary); }
 .flashcard-study-state h3 { margin:0; color:var(--text-primary); font-family:'Playfair Display', Georgia, serif; font-size:1.55rem; font-weight:400; }
 .flashcard-study-state p { margin:0; line-height:1.5; }
@@ -29,11 +41,7 @@
 .flashcard-side-label { color:var(--accent); font-size:.78rem; font-weight:700; letter-spacing:.13em; text-transform:uppercase; }
 .flashcard-content { max-width:540px; font-family:'Playfair Display', Georgia, serif; font-size:clamp(1.45rem,3vw,2.25rem); line-height:1.35; }
 .flashcard-hint { color:var(--text-muted); font-size:.86rem; }
-.flashcard-study-navigation { width:min(680px,100%); display:flex; justify-content:space-between; gap:16px; }
-.flashcard-study-navigation button { min-width:126px; min-height:46px; display:inline-flex; align-items:center; justify-content:center; gap:6px; padding:9px 16px; border:1px solid var(--border); border-radius:12px; background:transparent; color:var(--text-primary); font:inherit; }
-.flashcard-study-navigation button:hover:not(:disabled) { border-color:var(--accent); color:var(--accent); }
-.flashcard-study-navigation button:disabled { opacity:.38; cursor:not-allowed; }
 .flashcard:focus-visible,.flashcard-study button:focus-visible { outline:3px solid rgba(var(--accent-rgb),.38); outline-offset:3px; }
 @keyframes flashcard-spin { to { transform:rotate(360deg); } }
-@media (max-width:760px) { .flashcard-study { position:fixed; z-index:3; inset:86px 4px 4px; height:auto; }.flashcard-study-header { grid-template-columns:1fr auto; padding:12px 14px; }.flashcard-study-header > div { grid-row:1; grid-column:1 / -1; }.flashcard-study-back { grid-row:2; }.flashcard-study-regenerate { grid-row:2; }.flashcard-study-body { justify-content:flex-start; padding:18px 14px; }.flashcard-config { grid-template-columns:1fr 76px; }.flashcard-config-focus { grid-column:1 / -1; }.flashcard-config button { grid-column:1 / -1; }.flashcard { min-height:280px; padding:36px 24px; } }
+@media (max-width:760px) { .flashcard-study { position:fixed; z-index:3; inset:86px 4px 4px; height:auto; }.flashcard-study-header { grid-template-columns:1fr auto; padding:12px 14px; }.flashcard-study-header > div { grid-row:1; grid-column:1 / -1; }.flashcard-study-back { grid-row:2; }.flashcard-study-regenerate { grid-row:2; }.flashcard-study-body { justify-content:flex-start; padding:18px 14px; }.flashcard-config { grid-template-columns:1fr 76px; }.flashcard-config-focus { grid-column:1 / -1; }.flashcard-config button { grid-column:1 / -1; }.flashcard-grades { grid-template-columns:1fr 1fr; }.flashcard { min-height:280px; padding:36px 24px; } }
 @media (prefers-reduced-motion:reduce) { .flashcard-study-spinner { animation:none; }.flashcard,.flashcard-study-progress-track span { transition:none; } }

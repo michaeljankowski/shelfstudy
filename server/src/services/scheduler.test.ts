@@ -5,7 +5,8 @@ import {
   type CardState, type Grade, type NoteInfo, type SetCard,
 } from './scheduler.js';
 
-const card = (over: Partial<CardState> = {}): CardState => ({ ...newCard(0), ...over });
+// reps 1: a card the student has already answered, unless a test says otherwise
+const card = (over: Partial<CardState> = {}): CardState => ({ ...newCard(0), reps: 1, ...over });
 const setCard = (id: number, noteId: number, over: Partial<CardState> = {}): SetCard => ({ ...card(over), id, noteId });
 
 describe('recall', () => {
@@ -17,6 +18,18 @@ describe('recall', () => {
     const c = card({ S: 4, last: 0 });
     expect(recall(c, 0)).toBe(1);
     expect(recall(c, 2)).toBeGreaterThan(recall(c, 8));
+  });
+});
+
+describe('a card never answered', () => {
+  it('has recall 1 however long it sat', () => {
+    expect(recall(card({ reps: 0, S: 1, last: 0 }), 30)).toBe(1);
+  });
+
+  it('gets no late bonus on its first answer, so waiting does not change the result', () => {
+    const fresh = card({ reps: 0, S: 1, last: 0 });
+    expect(review(fresh, 'good', 7).S).toBe(review(fresh, 'good', 0).S);
+    expect(review(fresh, 'good', 7).reps).toBe(1);
   });
 });
 
@@ -53,9 +66,9 @@ describe('review', () => {
   });
 
   it('counts reviews and lapses', () => {
-    const forgot = review(card(), 'again', 2);
+    const forgot = review(card({ reps: 0 }), 'again', 2);
     expect(forgot).toMatchObject({ reps: 1, lapses: 1, lastLapse: 2, last: 2 });
-    expect(review(card(), 'good', 2)).toMatchObject({ reps: 1, lapses: 0, lastLapse: null });
+    expect(review(card({ reps: 0 }), 'good', 2)).toMatchObject({ reps: 1, lapses: 0, lastLapse: null });
   });
 
   it('sets the due day to the review day plus the next interval', () => {
@@ -191,6 +204,37 @@ describe('buildSet', () => {
   it('puts exam cards first among struggled cards when the deadline is near', () => {
     const cards = [setCard(1, 1, { S: 1, last: 0, due: 1 }), setCard(2, 1, { S: 1, last: 0, due: 1, onExam: true })];
     expect(buildSet({ cards, notes: [], size: 2, now: 5, deadline: 6 }).reuse).toEqual([2, 1]);
+  });
+
+  describe('cards made but never answered', () => {
+    const unseen = (id: number) => setCard(id, 1, { reps: 0, last: 0, due: 1 });
+
+    it('come before new material, even on the first day when they are not due yet', () => {
+      const plan = buildSet({ cards: ids(1, 5).map(unseen), notes: notes(50), size: 20, now: 0.5 });
+      expect(plan.reuse).toEqual([1, 2, 3, 4, 5]);
+      expect(plan.generate.reduce((sum, g) => sum + g.count, 0)).toBe(15);
+      expect(plan.size).toBe(20);
+    });
+
+    it('are never counted as struggled or due, however long they sat', () => {
+      const plan = buildSet({ cards: [unseen(1)], notes: [], size: 20, now: 100 });
+      expect(plan.reuse).toEqual([1]);
+      expect(plan.size).toBe(1);
+    });
+
+    it('make the whole set when there are enough of them', () => {
+      const plan = buildSet({ cards: ids(1, 30).map(unseen), notes: notes(50), size: 20, now: 3 });
+      expect(plan.reuse).toHaveLength(20);
+      expect(plan.generate).toEqual([]);
+    });
+
+    it('do not take the place of struggled and due cards', () => {
+      const cards = [...ids(1, 10).map(struggled), ...ids(11, 10).map(due), ...ids(21, 30).map(unseen)];
+      const plan = buildSet({ cards, notes: [], size: 20, now: 11 });
+      expect(plan.reuse.filter((id) => id <= 10)).toHaveLength(8);
+      expect(plan.reuse.filter((id) => id > 10 && id <= 20)).toHaveLength(4);
+      expect(plan.reuse.filter((id) => id > 20)).toHaveLength(8);
+    });
   });
 });
 
