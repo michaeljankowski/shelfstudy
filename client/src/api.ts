@@ -1,5 +1,5 @@
 import axios from 'axios';
-import { ChatSession, Class, Flashcard, Folder, Note, OfficePreview, StoredChatMessage, StudyPlanContext } from './types';
+import { ChatSession, Class, FlashcardReviewResult, FlashcardSet, Folder, Grade, Note, OfficePreview, StoredChatMessage, StudyPlanContext } from './types';
 import { supabase } from './config/supabase';
 
 const API_BASE = '/api';
@@ -17,10 +17,11 @@ export const getClasses = () =>
 export const createClass = (name: string, folderId?: number | null) =>
   axios.post<Class>(`${API_BASE}/classes`, { name, folder_id: folderId ?? null });
 
-export const updateClass = (id: number, updates: { name?: string; folderId?: number | null }) =>
+export const updateClass = (id: number, updates: { name?: string; folderId?: number | null; examDate?: string | null }) =>
   axios.put<Class>(`${API_BASE}/classes/${id}`, {
     name: updates.name,
     folder_id: updates.folderId,
+    exam_date: updates.examDate,
   });
 
 export const deleteClass = (id: number) =>
@@ -105,17 +106,8 @@ export const generateQuiz = (classId: number, numQuestions: number = 5) =>
     numQuestions,
   });
 
-export const generateFlashcards = ({ classId, numCards, noteId, focus, excludeFronts }: {
-  classId: number;
-  numCards: number;
-  noteId?: number;
-  focus?: string;
-  excludeFronts?: string[];
-}) =>
-  axios.post<{ cards: Flashcard[] }>(`${API_BASE}/chat/flashcards`, {
-    classId,
-    numCards,
-    noteId,
-    focus,
-    excludeFronts,
-  });
+export const buildFlashcardSet = (classId: number, prompt?: string, size?: number) =>
+  axios.post<FlashcardSet>(`${API_BASE}/flashcards/sets`, { classId, prompt, size });
+
+export const reviewFlashcard = (id: number, grade: Grade, sessionId: string, responseMs?: number) =>
+  axios.post<FlashcardReviewResult>(`${API_BASE}/flashcards/${id}/review`, { grade, sessionId, responseMs });

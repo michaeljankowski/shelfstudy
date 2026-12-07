@@ -220,7 +220,7 @@ export default function ClassWorkspace() {
         </aside>
         <main className="class-workspace-main">
           {mainView === 'flashcards' ? (
-            <FlashcardStudy classId={id} selectedNoteId={selectedNoteId} onClose={() => setMainView('chat')} />
+            <FlashcardStudy classId={id} onClose={() => setMainView('chat')} />
           ) : (
             <ChatInterface classId={id} sessionId={currentSession?.id} messages={messages} setMessages={setMessages} messagesLoading={messagesLoading} selectedNoteId={selectedNoteId} studyPlan={activeStudyPlan ?? undefined} command={chatCommand} onCommandHandled={() => setChatCommand(null)} onNoteSaved={() => setRefreshTrigger((n) => n + 1)} notice={notice} onClearChat={clearCurrentChat} />
           )}
