@@ -57,7 +57,9 @@ create index if not exists review_log_session_idx on public.review_log (session_
 alter table public.flashcards enable row level security;
 alter table public.review_log enable row level security;
 
-create policy "owners manage flashcards" on public.flashcards
-  for all using (owner_id = auth.uid()) with check (owner_id = auth.uid());
-create policy "owners manage review log" on public.review_log
-  for all using (owner_id = auth.uid()) with check (owner_id = auth.uid());
+-- Read only. The API writes with the service role, which skips these policies, so a signed-in
+-- user cannot write cards or log rows straight through the Supabase API (the log is fitting data).
+create policy "owners read flashcards" on public.flashcards
+  for select using (owner_id = auth.uid());
+create policy "owners read review log" on public.review_log
+  for select using (owner_id = auth.uid());
