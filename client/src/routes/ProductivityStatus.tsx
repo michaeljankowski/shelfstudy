@@ -1,12 +1,11 @@
-import { CalendarDays, ClipboardList, ListTodo, Timer } from 'lucide-react';
+import { CalendarDays, ListTodo, Timer } from 'lucide-react';
 import AppShell from './AppShell';
 import './ProductivityStatus.css';
 
-type ProductivityView = 'todo' | 'assignments' | 'timer' | 'calendar';
+type ProductivityView = 'todo' | 'timer' | 'calendar';
 
 const viewDetails = {
   todo: { title: 'To-do list', description: 'Plan study tasks here when productivity tools arrive.', icon: ListTodo },
-  assignments: { title: 'Assignments', description: 'Keep due work together when assignment tracking arrives.', icon: ClipboardList },
   timer: { title: 'Study timer', description: 'A focused study timer is coming soon.', icon: Timer },
   calendar: { title: 'Calendar', description: 'View study plans and deadlines here when calendar support arrives.', icon: CalendarDays },
 } satisfies Record<ProductivityView, { title: string; description: string; icon: typeof ListTodo }>;

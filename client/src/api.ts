@@ -1,5 +1,5 @@
 import axios from 'axios';
-import { ChatSession, Class, FlashcardReviewResult, FlashcardSet, Folder, Grade, Note, OfficePreview, StoredChatMessage, StudyPlanContext } from './types';
+import { Assignment, ChatSession, Class, FlashcardReviewResult, FlashcardSet, Folder, Grade, Note, OfficePreview, StoredChatMessage, StudyPlanContext } from './types';
 import { supabase } from './config/supabase';
 
 const API_BASE = '/api';
@@ -111,3 +111,15 @@ export const buildFlashcardSet = (classId: number, prompt?: string, size?: numbe
 
 export const reviewFlashcard = (id: number, grade: Grade, sessionId: string, responseMs?: number) =>
   axios.post<FlashcardReviewResult>(`${API_BASE}/flashcards/${id}/review`, { grade, sessionId, responseMs });
+
+export const getAssignments = (classId?: number) =>
+  axios.get<Assignment[]>(`${API_BASE}/assignments`, { params: classId === undefined ? undefined : { classId } });
+
+export const createAssignment = (classId: number, title: string, dueDate: string) =>
+  axios.post<Assignment>(`${API_BASE}/assignments`, { classId, title, dueDate });
+
+export const updateAssignment = (id: number, updates: { title?: string; dueDate?: string; done?: boolean }) =>
+  axios.patch<Assignment>(`${API_BASE}/assignments/${id}`, updates);
+
+export const deleteAssignment = (id: number) =>
+  axios.delete(`${API_BASE}/assignments/${id}`);
