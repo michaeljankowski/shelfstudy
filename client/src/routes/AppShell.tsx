@@ -47,7 +47,7 @@ export default function AppShell({ children, searchQuery, onSearchChange }: Prop
           )}
         </div>
         <div className="app-shell-header-actions">
-          <NavLink to="/productivity/calendar" className="app-shell-icon-btn" aria-label="Calendar" title="Calendar — coming soon">
+          <NavLink to="/productivity/calendar" className="app-shell-icon-btn" aria-label="Calendar" title="Calendar">
             <Calendar size={20} />
           </NavLink>
           <NavLink to="/productivity/todo" className="app-shell-icon-btn" aria-label="To-do list" title="To-do list — coming soon">
