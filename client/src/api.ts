@@ -1,5 +1,5 @@
 import axios from 'axios';
-import { ChatSession, Class, Flashcard, Folder, Note, OfficePreview, StoredChatMessage, StudyPlanContext } from './types';
+import { Assignment, ChatSession, Class, Flashcard, Folder, Note, OfficePreview, StoredChatMessage, StudyPlanContext } from './types';
 import { supabase } from './config/supabase';
 
 const API_BASE = '/api';
@@ -119,3 +119,15 @@ export const generateFlashcards = ({ classId, numCards, noteId, focus, excludeFr
     focus,
     excludeFronts,
   });
+
+export const getAssignments = (classId?: number) =>
+  axios.get<Assignment[]>(`${API_BASE}/assignments`, { params: classId === undefined ? undefined : { classId } });
+
+export const createAssignment = (classId: number, title: string, dueDate: string) =>
+  axios.post<Assignment>(`${API_BASE}/assignments`, { classId, title, dueDate });
+
+export const updateAssignment = (id: number, updates: { title?: string; dueDate?: string; done?: boolean }) =>
+  axios.patch<Assignment>(`${API_BASE}/assignments/${id}`, updates);
+
+export const deleteAssignment = (id: number) =>
+  axios.delete(`${API_BASE}/assignments/${id}`);

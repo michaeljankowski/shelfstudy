@@ -63,3 +63,12 @@ export interface Class {
     kind: 'slides' | 'document';
     html: string;
   }
+
+  export interface Assignment {
+    id: number;
+    class_id: number;
+    title: string;
+    due_date: string;   // a calendar day, YYYY-MM-DD
+    done: boolean;
+    created_at: string;
+  }
