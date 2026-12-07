@@ -1,99 +1,118 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import axios from 'axios';
-import { ArrowLeft, ChevronLeft, ChevronRight, LoaderCircle, RefreshCw, Sparkles } from 'lucide-react';
-import { generateFlashcards } from '../api';
-import { Flashcard } from '../types';
+import { ArrowLeft, LoaderCircle, Sparkles } from 'lucide-react';
+import { buildFlashcardSet, getClass, reviewFlashcard, updateClass } from '../api';
+import { Flashcard, FlashcardSet, Grade } from '../types';
 import './FlashcardStudy.css';
 
 interface Props {
   classId: number;
-  selectedNoteId?: number;
   onClose: () => void;
 }
 
-const pendingRequests = new Map<string, Promise<Flashcard[]>>();
+const MAX_RESPONSE_MS = 600_000;   // the server rejects anything longer
+const GRADES: { grade: Grade; label: string }[] = [
+  { grade: 'again', label: 'Again' },
+  { grade: 'hard', label: 'Hard' },
+  { grade: 'good', label: 'Good' },
+  { grade: 'easy', label: 'Easy' },
+];
 
-interface GenerationRequest {
-  id: number;
-  focus: string;
-  numCards: number;
-  excludeFronts: string[];
+function requestError(error: unknown, fallback: string) {
+  const message = axios.isAxiosError(error) ? error.response?.data?.error : undefined;
+  return typeof message === 'string' && message ? message : fallback;
 }
 
-export default function FlashcardStudy({ classId, selectedNoteId, onClose }: Props) {
-  const [cards, setCards] = useState<Flashcard[]>([]);
-  const [currentIndex, setCurrentIndex] = useState(0);
-  const [flipped, setFlipped] = useState(false);
+export default function FlashcardStudy({ classId, onClose }: Props) {
+  const [prompt, setPrompt] = useState('');
+  const [size, setSize] = useState('');
+  const [examDate, setExamDate] = useState('');
+  const [examError, setExamError] = useState('');
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
-  const [focus, setFocus] = useState('');
-  const [numCards, setNumCards] = useState(5);
-  const [generationRequest, setGenerationRequest] = useState<GenerationRequest | null>(null);
+  const [cardSet, setCardSet] = useState<FlashcardSet | null>(null);
+  const [queue, setQueue] = useState<Flashcard[]>([]);
+  const [firstGrades, setFirstGrades] = useState<Record<number, Grade>>({});
+  const [flipped, setFlipped] = useState(false);
+  const [submitting, setSubmitting] = useState(false);
+  const shownAt = useRef(0);
 
   useEffect(() => {
-    if (!generationRequest) return;
-    const config = generationRequest;
     let active = true;
-
-    async function loadCards() {
-      setLoading(true);
-      setError('');
-      setCards([]);
-      setCurrentIndex(0);
-      setFlipped(false);
-
-      try {
-        const requestKey = `${classId}:${selectedNoteId ?? 'all'}:${config.id}`;
-        let pendingRequest = pendingRequests.get(requestKey);
-
-        if (!pendingRequest) {
-          pendingRequest = generateFlashcards({
-            classId,
-            noteId: selectedNoteId,
-            numCards: config.numCards,
-            focus: config.focus || undefined,
-            excludeFronts: config.excludeFronts,
-          })
-            .then((response) => response.data.cards)
-            .finally(() => pendingRequests.delete(requestKey));
-          pendingRequests.set(requestKey, pendingRequest);
-        }
-
-        const generatedCards = await pendingRequest;
-        if (active) setCards(generatedCards);
-      } catch (requestError) {
-        if (!active) return;
-        const message = axios.isAxiosError(requestError) ? requestError.response?.data?.error : undefined;
-        setError(message || 'Could not generate flashcards from these sources.');
-      } finally {
-        if (active) setLoading(false);
-      }
-    }
-
-    void loadCards();
+    getClass(classId)
+      .then((response) => { if (active) setExamDate(response.data.exam_date ?? ''); })
+      .catch(() => {});
     return () => { active = false; };
-  }, [classId, selectedNoteId, generationRequest]);
+  }, [classId]);
 
-  const currentCard = cards[currentIndex];
-
-  const moveTo = (nextIndex: number) => {
-    setCurrentIndex(nextIndex);
-    setFlipped(false);
+  const saveExamDate = async (value: string) => {
+    setExamDate(value);
+    setExamError('');
+    try {
+      await updateClass(classId, { examDate: value || null });
+    } catch (saveError) {
+      setExamError(requestError(saveError, 'Could not save the exam date.'));
+    }
   };
 
-  const startGeneration = (excludeCurrentCards: boolean) => {
-    setGenerationRequest((previous) => ({
-      id: (previous?.id ?? 0) + 1,
-      focus: focus.trim(),
-      numCards,
-      excludeFronts: excludeCurrentCards ? cards.map((card) => card.front) : [],
-    }));
-  };
-
-  const handleSubmit = (event: React.FormEvent) => {
+  const startSet = async (event: React.FormEvent) => {
     event.preventDefault();
-    startGeneration(false);
+    if (loading) return;
+    const requested = size.trim() === '' ? undefined : Number(size);
+    if (requested !== undefined && !Number.isInteger(requested)) {
+      setError('Cards must be a whole number.');
+      return;
+    }
+    setLoading(true);
+    setError('');
+    try {
+      const { data } = await buildFlashcardSet(classId, prompt.trim() || undefined, requested);
+      setCardSet(data);
+      setQueue(data.cards);
+      setFirstGrades({});
+      setFlipped(false);
+      shownAt.current = Date.now();
+    } catch (buildError) {
+      setError(requestError(buildError, 'Could not build a flashcard set right now.'));
+    } finally {
+      setLoading(false);
+    }
   };
+
+  const current = queue[0];
+
+  const answer = async (grade: Grade) => {
+    if (!cardSet || !current || submitting) return;
+    setSubmitting(true);
+    setError('');
+    try {
+      const responseMs = Math.min(MAX_RESPONSE_MS, Date.now() - shownAt.current);
+      const { data } = await reviewFlashcard(current.id, grade, cardSet.sessionId, responseMs);
+      setFirstGrades((previous) => (current.id in previous ? previous : { ...previous, [current.id]: grade }));
+      setQueue(([head, ...rest]) => {
+        // a missed card comes back requeueAfter cards later; anything else leaves the set
+        if (grade === 'again' && data.requeueAfter !== null) rest.splice(Math.min(data.requeueAfter, rest.length), 0, head);
+        return rest;
+      });
+      setFlipped(false);
+      shownAt.current = Date.now();
+    } catch (reviewError) {
+      setError(requestError(reviewError, 'Could not save that answer. Try again.'));
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  const endSet = () => {
+    setCardSet(null);
+    setQueue([]);
+    setFlipped(false);
+    setError('');
+  };
+
+  const total = cardSet?.cards.length ?? 0;
+  const done = total - new Set(queue.map((card) => card.id)).size;
+  const missed = Object.values(firstGrades).filter((grade) => grade === 'again').length;
 
   return (
     <section className="flashcard-study" aria-labelledby="flashcard-study-title">
@@ -103,74 +122,89 @@ export default function FlashcardStudy({ classId, selectedNoteId, onClose }: Pro
           Back to chat
         </button>
         <div>
-          <p>AI study tool</p>
+          <p>Spaced review</p>
           <h2 id="flashcard-study-title">Flash Cards</h2>
         </div>
-        <button type="button" className="flashcard-study-regenerate" onClick={() => startGeneration(true)} disabled={loading || cards.length === 0}>
-          <RefreshCw size={17} />
-          Regenerate
-        </button>
+        {cardSet && (
+          <button type="button" className="flashcard-study-regenerate" onClick={endSet}>
+            End set
+          </button>
+        )}
       </header>
 
       <div className="flashcard-study-body">
-        <form className="flashcard-config" onSubmit={handleSubmit}>
-          <label className="flashcard-config-focus">
-            <span>Tell the AI what to focus on</span>
-            <input
-              type="text"
-              value={focus}
-              maxLength={500}
-              onChange={(event) => setFocus(event.target.value)}
-              placeholder="Example: continuity, definitions, and common mistakes"
-              disabled={loading}
-            />
-          </label>
-          <label className="flashcard-config-count">
-            <span>Cards</span>
-            <input
-              type="number"
-              min={1}
-              max={20}
-              value={numCards}
-              onChange={(event) => setNumCards(Math.min(20, Math.max(1, Number(event.target.value))))}
-              disabled={loading}
-            />
-          </label>
-          <button type="submit" disabled={loading}>
-            <Sparkles size={17} />
-            {cards.length ? 'Generate new set' : 'Generate cards'}
-          </button>
-        </form>
+        {!cardSet && (
+          <>
+            <form className="flashcard-config" onSubmit={startSet}>
+              <label className="flashcard-config-focus">
+                <span>What should the new cards cover?</span>
+                <input
+                  type="text"
+                  value={prompt}
+                  maxLength={500}
+                  onChange={(event) => setPrompt(event.target.value)}
+                  placeholder="Example: chapter 4, definitions and common mistakes"
+                  disabled={loading}
+                />
+                <span className="flashcard-config-note">Only steers new cards. Cards you already have are picked by how well you remember them.</span>
+              </label>
+              <label className="flashcard-config-count">
+                <span>Cards</span>
+                <input
+                  type="number"
+                  min={10}
+                  max={40}
+                  value={size}
+                  placeholder="Auto"
+                  onChange={(event) => setSize(event.target.value)}
+                  disabled={loading}
+                />
+              </label>
+              <button type="submit" disabled={loading}>
+                <Sparkles size={17} />
+                Build set
+              </button>
+            </form>
 
-        {!generationRequest && (
-          <div className="flashcard-study-state">
-            <h3>Build a study set</h3>
-            <p>Choose how many cards you want and tell the AI which ideas matter most.</p>
-          </div>
+            <div className="flashcard-exam">
+              <label>
+                <span>Exam date (optional)</span>
+                <input type="date" value={examDate} onChange={(event) => void saveExamDate(event.target.value)} />
+              </label>
+              <p>Cards in this class come back sooner as the date nears.</p>
+              {examError && <p role="alert">{examError}</p>}
+            </div>
+
+            {loading && (
+              <div className="flashcard-study-state" role="status">
+                <LoaderCircle className="flashcard-study-spinner" size={28} />
+                <h3>Building your set</h3>
+                <p>Picking cards to review and writing new ones from your sources…</p>
+              </div>
+            )}
+
+            {!loading && error && (
+              <div className="flashcard-study-state" role="alert">
+                <h3>Could not build a set</h3>
+                <p>{error}</p>
+              </div>
+            )}
+
+            {!loading && !error && (
+              <div className="flashcard-study-state">
+                <h3>Build a study set</h3>
+                <p>A set mixes cards you struggled with, new material, and cards that are due. Leave the size on Auto to match your sources.</p>
+              </div>
+            )}
+          </>
         )}
 
-        {loading && (
-          <div className="flashcard-study-state" role="status">
-            <LoaderCircle className="flashcard-study-spinner" size={28} />
-            <h3>Creating your cards</h3>
-            <p>Reading your source and finding the most useful concepts…</p>
-          </div>
-        )}
-
-        {!loading && error && (
-          <div className="flashcard-study-state" role="alert">
-            <h3>Flashcards could not be created</h3>
-            <p>{error}</p>
-            <button type="button" onClick={() => setGenerationRequest((previous) => previous ? { ...previous, id: previous.id + 1 } : null)}>Try again</button>
-          </div>
-        )}
-
-        {!loading && !error && currentCard && (
+        {cardSet && current && (
           <>
             <div className="flashcard-study-progress">
-              <span>Card {currentIndex + 1} of {cards.length}</span>
+              <span>{done} of {total} done</span>
               <div className="flashcard-study-progress-track" aria-hidden="true">
-                <span style={{ width: `${((currentIndex + 1) / cards.length) * 100}%` }} />
+                <span style={{ width: `${total ? (done / total) * 100 : 0}%` }} />
               </div>
             </div>
 
@@ -181,21 +215,30 @@ export default function FlashcardStudy({ classId, selectedNoteId, onClose }: Pro
               onClick={() => setFlipped((value) => !value)}
             >
               <span className="flashcard-side-label">{flipped ? 'Answer' : 'Question'}</span>
-              <span className="flashcard-content">{flipped ? currentCard.back : currentCard.front}</span>
+              <span className="flashcard-content">{flipped ? current.back : current.front}</span>
               <span className="flashcard-hint">Click or press Space to {flipped ? 'see the question' : 'reveal the answer'}</span>
             </button>
 
-            <nav className="flashcard-study-navigation" aria-label="Flashcard navigation">
-              <button type="button" onClick={() => moveTo(currentIndex - 1)} disabled={currentIndex === 0}>
-                <ChevronLeft size={20} />
-                Previous
-              </button>
-              <button type="button" onClick={() => moveTo(currentIndex + 1)} disabled={currentIndex === cards.length - 1}>
-                Next
-                <ChevronRight size={20} />
-              </button>
-            </nav>
+            <div className={`flashcard-grades${flipped ? '' : ' pending'}`} role="group" aria-label="How well did you remember it?">
+              {GRADES.map(({ grade, label }) => (
+                <button key={grade} type="button" onClick={() => void answer(grade)} disabled={submitting}>
+                  {label}
+                </button>
+              ))}
+            </div>
+            {error && <p className="flashcard-answer-error" role="alert">{error}</p>}
           </>
+        )}
+
+        {cardSet && !current && (
+          <div className="flashcard-study-state" role="status">
+            <h3>Set complete</h3>
+            <p>
+              {total} {total === 1 ? 'card' : 'cards'} reviewed
+              {missed > 0 ? `, ${missed} missed on the first try. They will come back sooner.` : ', none missed on the first try.'}
+            </p>
+            <button type="button" onClick={endSet}>Build another set</button>
+          </div>
         )}
       </div>
     </section>

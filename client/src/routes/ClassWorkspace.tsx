@@ -222,7 +222,7 @@ export default function ClassWorkspace() {
         </aside>
         <main className="class-workspace-main">
           {mainView === 'flashcards' ? (
-            <FlashcardStudy classId={id} selectedNoteId={selectedNoteId} onClose={() => setMainView('chat')} />
+            <FlashcardStudy classId={id} onClose={() => setMainView('chat')} />
           ) : mainView === 'assignments' ? (
             <AssignmentList classId={id} classes={cls ? [cls] : []} groupBy={['due']} heading={cls ? `${cls.name} assignments` : 'Assignments'} onClose={() => setMainView('chat')} />
           ) : (
