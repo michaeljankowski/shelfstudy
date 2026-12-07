@@ -2,6 +2,7 @@ export interface Class {
     id: number;
     name: string;
     folder_id: number | null;
+    exam_date?: string | null;
     created_at: string;
   }
 
@@ -55,8 +56,23 @@ export interface Class {
   }
 
   export interface Flashcard {
+    id: number;
     front: string;
     back: string;
+  }
+
+  export type Grade = 'again' | 'hard' | 'good' | 'easy';
+
+  export interface FlashcardSet {
+    sessionId: string;
+    size: number;
+    cards: Flashcard[];
+  }
+
+  export interface FlashcardReviewResult {
+    counted: boolean;
+    dueAt: string;
+    requeueAfter: number | null;
   }
 
   export interface OfficePreview {
