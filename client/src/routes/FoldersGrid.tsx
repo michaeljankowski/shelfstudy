@@ -1,10 +1,11 @@
 import { useEffect, useMemo, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { ChevronDown, MoreVertical, Plus, FolderOpen } from 'lucide-react';
+import AssignmentList from '../components/AssignmentList';
 import StudyIcon, { STUDY_ICON_OPTIONS, StudyIconId } from '../components/StudyIcon';
 import AppShell from './AppShell';
 import { createFolder, deleteFolder, getClasses, getFolders, updateFolder } from '../api';
-import { Folder } from '../types';
+import { Class, Folder } from '../types';
 import { formatFolderLastOpened, markFolderOpened, readFolderLastOpened } from '../utils/folderLastOpened';
 import './EntityGrid.css';
 
@@ -13,6 +14,7 @@ type FolderSort = 'last-opened' | 'class-count' | 'created-desc' | 'name-asc' | 
 export default function FoldersGrid() {
   const navigate = useNavigate();
   const [folders, setFolders] = useState<Folder[]>([]);
+  const [allClasses, setAllClasses] = useState<Class[]>([]);
   const [classCounts, setClassCounts] = useState<Record<number, number>>({});
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -41,6 +43,7 @@ export default function FoldersGrid() {
       .then(([foldersRes, classesRes]) => {
         if (cancelled) return;
         setFolders(foldersRes.data);
+        setAllClasses(classesRes.data);
         const counts: Record<number, number> = {};
         for (const cls of classesRes.data) {
           if (cls.folder_id != null) counts[cls.folder_id] = (counts[cls.folder_id] ?? 0) + 1;
@@ -241,6 +244,8 @@ export default function FoldersGrid() {
           ))}
         </div>
         )}
+
+        {!loading && !error && <AssignmentList classes={allClasses} folders={folders} groupBy={['due', 'folder']} />}
       </div>
 
       {showCreate && (

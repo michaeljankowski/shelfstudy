@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import { MoreVertical, Plus, GraduationCap } from 'lucide-react';
+import AssignmentList from '../components/AssignmentList';
 import StudyIcon, { STUDY_ICON_OPTIONS, StudyIconId } from '../components/StudyIcon';
 import AppShell from './AppShell';
 import { createClass, deleteClass, getClasses, getFolder, updateClass } from '../api';
@@ -232,6 +233,8 @@ export default function FolderDetail() {
             })}
           </div>
         )}
+
+        {classes.length > 0 && <AssignmentList classes={classes} groupBy={['due', 'class']} heading="Assignments in this folder" />}
       </div>
 
       {showCreate && (

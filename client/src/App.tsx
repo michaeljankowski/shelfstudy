@@ -4,6 +4,8 @@ import FoldersGrid from './routes/FoldersGrid';
 import FolderDetail from './routes/FolderDetail';
 import ClassWorkspace from './routes/ClassWorkspace';
 import LibraryStatus from './routes/LibraryStatus';
+import AssignmentsPage from './routes/AssignmentsPage';
+import CalendarPage from './routes/CalendarPage';
 import ProductivityStatus from './routes/ProductivityStatus';
 import './styles/App.css';
 import { useAuth } from './auth/AuthProvider';
@@ -22,9 +24,9 @@ function App() {
         <Route path="/recent" element={<LibraryStatus view="recent" />} />
         <Route path="/trash" element={<LibraryStatus view="trash" />} />
         <Route path="/productivity/todo" element={<ProductivityStatus view="todo" />} />
-        <Route path="/productivity/assignments" element={<ProductivityStatus view="assignments" />} />
+        <Route path="/productivity/assignments" element={<AssignmentsPage />} />
         <Route path="/productivity/timer" element={<ProductivityStatus view="timer" />} />
-        <Route path="/productivity/calendar" element={<ProductivityStatus view="calendar" />} />
+        <Route path="/productivity/calendar" element={<CalendarPage />} />
         <Route path="/folders/:folderId" element={<FolderDetail />} />
         <Route path="/folders/:folderId/classes/:classId" element={<ClassWorkspace />} />
       </Routes>

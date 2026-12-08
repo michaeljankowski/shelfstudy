@@ -3,6 +3,7 @@ import { Link, useNavigate, useParams } from 'react-router-dom';
 import { Menu, ChevronDown, Search } from 'lucide-react';
 import { ChatMessage, ChatSession, Class, Note } from '../types';
 import { createChatSession, getChatMessages, getChatSessions, getClass, getClasses, getNotesByClass, updateChatSession, updateStudyPlan } from '../api';
+import AssignmentList from '../components/AssignmentList';
 import ChatInterface from '../components/ChatInterface';
 import FlashcardStudy from '../components/FlashcardStudy';
 import SidebarSections from '../components/SidebarSections';
@@ -35,7 +36,7 @@ export default function ClassWorkspace() {
   const [classMenuOpen, setClassMenuOpen] = useState(false);
   const [chatCommand, setChatCommand] = useState<'connect' | 'definitions' | 'formulas' | 'quiz' | 'summarize' | 'explain' | 'study-plan' | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
-  const [mainView, setMainView] = useState<'chat' | 'flashcards'>('chat');
+  const [mainView, setMainView] = useState<'chat' | 'flashcards' | 'assignments'>('chat');
   const [studyPlanBuilderOpen, setStudyPlanBuilderOpen] = useState(false);
   const [activeStudyPlan, setActiveStudyPlan] = useState<StudyPlanDraft | null>(null);
   const [generalSession, setGeneralSession] = useState<ChatSession | null>(null);
@@ -202,6 +203,8 @@ export default function ClassWorkspace() {
               onEndStudyChat={endStudyChat}
               onConnectConcepts={() => { setMainView('chat'); setNotice(null); setChatCommand('connect'); }}
               onFlashcards={() => { setNotice(null); setMainView('flashcards'); }}
+              onAssignments={() => { setNotice(null); setMainView('assignments'); }}
+              onCalendar={() => navigate('/productivity/calendar')}
               onComingSoon={(tool) => { setMainView('chat'); setNotice(tool); }}
             />
           ) : (
@@ -221,6 +224,8 @@ export default function ClassWorkspace() {
         <main className="class-workspace-main">
           {mainView === 'flashcards' ? (
             <FlashcardStudy classId={id} onClose={() => setMainView('chat')} />
+          ) : mainView === 'assignments' ? (
+            <AssignmentList classId={id} classes={cls ? [cls] : []} groupBy={['due']} heading={cls ? `${cls.name} assignments` : 'Assignments'} onClose={() => setMainView('chat')} />
           ) : (
             <ChatInterface classId={id} sessionId={currentSession?.id} messages={messages} setMessages={setMessages} messagesLoading={messagesLoading} selectedNoteId={selectedNoteId} studyPlan={activeStudyPlan ?? undefined} command={chatCommand} onCommandHandled={() => setChatCommand(null)} onNoteSaved={() => setRefreshTrigger((n) => n + 1)} notice={notice} onClearChat={clearCurrentChat} />
           )}

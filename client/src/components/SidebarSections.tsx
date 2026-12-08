@@ -24,6 +24,8 @@ interface Props {
   onResumeStudyChat: () => void;
   onEndStudyChat: () => void;
   onFlashcards: () => void;
+  onAssignments: () => void;
+  onCalendar: () => void;
   onComingSoon: (tool: string) => void;
 }
 
@@ -50,11 +52,12 @@ const PRODUCTIVITY = [
 ];
 const AVAILABLE_AI_TOOLS = new Set(['Explain this', 'Summarize', 'Study Guide', 'Flash Cards', 'Quiz Me', 'Connect Concepts']);
 const AVAILABLE_NOTE_TOOLS = new Set(['Extract Definitions', 'Extract Formulas']);
+const AVAILABLE_PRODUCTIVITY = new Set(['Assignments', 'Calendar']);
 
 export default function SidebarSections({
   notes, onOpenSourceTree, onChat, onQuiz, onSummarize, onConnectConcepts,
   onExtractDefinitions, onExtractFormulas, onStudyPlan, studyPlanActive,
-  pausedStudyPlan, onPauseStudyChat, onResumeStudyChat, onEndStudyChat, onFlashcards, onComingSoon,
+  pausedStudyPlan, onPauseStudyChat, onResumeStudyChat, onEndStudyChat, onFlashcards, onAssignments, onCalendar, onComingSoon,
 }: Props) {
   const recent = notes.slice(0, 4);
 
@@ -73,6 +76,12 @@ export default function SidebarSections({
   const handleNoteTool = (item: string) => {
     if (item === 'Extract Definitions') return onExtractDefinitions();
     if (item === 'Extract Formulas') return onExtractFormulas();
+    return onComingSoon(item);
+  };
+
+  const handleProductivityTool = (item: string) => {
+    if (item === 'Assignments') return onAssignments();
+    if (item === 'Calendar') return onCalendar();
     return onComingSoon(item);
   };
 
@@ -115,7 +124,7 @@ export default function SidebarSections({
         </section>
       )}
       <ToolGroup title="Note Tools" items={NOTE_TOOLS} onAction={handleNoteTool} availableItems={AVAILABLE_NOTE_TOOLS} />
-      <ToolGroup title="Productivity" items={PRODUCTIVITY} onAction={onComingSoon} />
+      <ToolGroup title="Productivity" items={PRODUCTIVITY} onAction={handleProductivityTool} availableItems={AVAILABLE_PRODUCTIVITY} />
     </div>
   );
 }
