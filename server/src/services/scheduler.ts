@@ -106,8 +106,11 @@ export function review(card: CardState, grade: Grade, now: number, deadline?: nu
 
   if (grade === 'again') {
     next.S = Math.max(config.minStability, card.S * config.forgetMultiplier);
-    next.lapses = card.lapses + 1;
-    next.lastLapse = now;
+    // a lapse is forgetting a card seen before; missing it the first time is not one
+    if (card.reps > 0) {
+      next.lapses = card.lapses + 1;
+      next.lastLapse = now;
+    }
   } else {
     const late = 1 + config.lateBonus * (1 - R);
     const hardCardPenalty = (11 - card.D) / 10;

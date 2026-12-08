@@ -66,9 +66,15 @@ describe('review', () => {
   });
 
   it('counts reviews and lapses', () => {
-    const forgot = review(card({ reps: 0 }), 'again', 2);
-    expect(forgot).toMatchObject({ reps: 1, lapses: 1, lastLapse: 2, last: 2 });
-    expect(review(card({ reps: 0 }), 'good', 2)).toMatchObject({ reps: 1, lapses: 0, lastLapse: null });
+    const forgot = review(card({ reps: 2 }), 'again', 2);
+    expect(forgot).toMatchObject({ reps: 3, lapses: 1, lastLapse: 2, last: 2 });
+    expect(review(card({ reps: 2 }), 'good', 2)).toMatchObject({ reps: 3, lapses: 0, lastLapse: null });
+  });
+
+  it('does not count a miss on the very first answer as a lapse, but still shortens the card', () => {
+    const missed = review(card({ reps: 0 }), 'again', 2);
+    expect(missed).toMatchObject({ reps: 1, lapses: 0, lastLapse: null });
+    expect(missed.S).toBe(0.5);
   });
 
   it('sets the due day to the review day plus the next interval', () => {
