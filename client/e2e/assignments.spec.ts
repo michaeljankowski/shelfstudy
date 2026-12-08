@@ -138,7 +138,8 @@ test('puts the checkbox back and says so when saving fails', async ({ page }) =>
   await page.goto('/folders/3/classes/7');
   await page.getByRole('button', { name: 'Assignments' }).click();
 
-  await page.getByRole('checkbox', { name: 'Lab report' }).check();
+  // click, not check(): check() fails if the box has already reverted by the time it looks, which a fast 500 makes likely
+  await page.getByRole('checkbox', { name: 'Lab report' }).click();
   await expect(page.getByRole('alert')).toContainText('Could not update that assignment');
   await expect(page.getByRole('checkbox', { name: 'Lab report' })).not.toBeChecked();
 });
