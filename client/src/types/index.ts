@@ -80,6 +80,13 @@ export interface Class {
     html: string;
   }
 
+  export interface StudySession {
+    id: number;
+    class_id: number | null;
+    started_at: string;        // ISO timestamps stamped by the server
+    ended_at: string | null;   // null while the session is running
+  }
+
   export interface Assignment {
     id: number;
     class_id: number;

@@ -205,6 +205,7 @@ export default function ClassWorkspace() {
               onFlashcards={() => { setNotice(null); setMainView('flashcards'); }}
               onAssignments={() => { setNotice(null); setMainView('assignments'); }}
               onCalendar={() => navigate('/productivity/calendar')}
+              onTimer={() => navigate('/productivity/timer')}
               onComingSoon={(tool) => { setMainView('chat'); setNotice(tool); }}
             />
           ) : (

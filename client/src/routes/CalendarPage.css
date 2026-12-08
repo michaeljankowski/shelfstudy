@@ -2,7 +2,6 @@
 
 .calendar-header { display: flex; align-items: center; justify-content: space-between; gap: var(--space-md); flex-wrap: wrap; padding: 0 var(--space-sm); }
 .calendar-title-group { display: flex; align-items: center; gap: var(--space-md); flex-wrap: wrap; }
-.calendar-back { display: inline-flex; align-items: center; gap: var(--space-sm); min-height: 44px; }
 .calendar-header h1 { font-size: clamp(1.9rem, 2.6vw, 2.6rem); font-weight: 400; line-height: 1.1; }
 .calendar-nav { display: flex; align-items: center; gap: var(--space-sm); }
 .calendar-nav .btn-secondary { min-height: 44px; }

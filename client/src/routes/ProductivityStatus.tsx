@@ -1,12 +1,11 @@
-import { ListTodo, Timer } from 'lucide-react';
+import { ListTodo } from 'lucide-react';
 import AppShell from './AppShell';
 import './ProductivityStatus.css';
 
-type ProductivityView = 'todo' | 'timer';
+type ProductivityView = 'todo';
 
 const viewDetails = {
   todo: { title: 'To-do list', description: 'Plan study tasks here when productivity tools arrive.', icon: ListTodo },
-  timer: { title: 'Study timer', description: 'A focused study timer is coming soon.', icon: Timer },
 } satisfies Record<ProductivityView, { title: string; description: string; icon: typeof ListTodo }>;
 
 export default function ProductivityStatus({ view }: { view: ProductivityView }) {
