@@ -1,7 +1,8 @@
 import { useEffect, useMemo, useState } from 'react';
-import { Link, useLocation, useNavigate } from 'react-router-dom';
-import { ArrowLeft, ChevronLeft, ChevronRight } from 'lucide-react';
+import { Link } from 'react-router-dom';
+import { ChevronLeft, ChevronRight } from 'lucide-react';
 import AppShell from './AppShell';
+import BackButton from '../components/BackButton';
 import { getAssignments, getClasses } from '../api';
 import { Assignment, Class } from '../types';
 import { todayIso } from '../utils/assignments';
@@ -21,9 +22,6 @@ function itemText(item: CalendarItem) {
 
 export default function CalendarPage() {
   const today = todayIso();
-  const navigate = useNavigate();
-  // key is 'default' only on the first page of a session, so there is nothing in the app to go back to
-  const cameFromApp = useLocation().key !== 'default';
   const [view, setView] = useState({ year: Number(today.slice(0, 4)), monthIndex: Number(today.slice(5, 7)) - 1 });
   const [selected, setSelected] = useState(today);
   const [assignments, setAssignments] = useState<Assignment[]>([]);
@@ -64,10 +62,7 @@ export default function CalendarPage() {
       <div className="folders-panel calendar-page">
         <header className="calendar-header">
           <div className="calendar-title-group">
-            <button type="button" className="btn-secondary calendar-back" onClick={() => (cameFromApp ? navigate(-1) : navigate('/folders'))}>
-              <ArrowLeft size={18} aria-hidden="true" />
-              {cameFromApp ? 'Back' : 'My Folders'}
-            </button>
+            <BackButton />
             <h1 aria-live="polite">{monthLabel(view.year, view.monthIndex)}</h1>
           </div>
           <div className="calendar-nav">

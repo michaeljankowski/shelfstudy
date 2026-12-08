@@ -6,6 +6,7 @@ import ClassWorkspace from './routes/ClassWorkspace';
 import LibraryStatus from './routes/LibraryStatus';
 import AssignmentsPage from './routes/AssignmentsPage';
 import CalendarPage from './routes/CalendarPage';
+import StudyTimerPage from './routes/StudyTimerPage';
 import ProductivityStatus from './routes/ProductivityStatus';
 import './styles/App.css';
 import { useAuth } from './auth/AuthProvider';
@@ -25,7 +26,7 @@ function App() {
         <Route path="/trash" element={<LibraryStatus view="trash" />} />
         <Route path="/productivity/todo" element={<ProductivityStatus view="todo" />} />
         <Route path="/productivity/assignments" element={<AssignmentsPage />} />
-        <Route path="/productivity/timer" element={<ProductivityStatus view="timer" />} />
+        <Route path="/productivity/timer" element={<StudyTimerPage />} />
         <Route path="/productivity/calendar" element={<CalendarPage />} />
         <Route path="/folders/:folderId" element={<FolderDetail />} />
         <Route path="/folders/:folderId/classes/:classId" element={<ClassWorkspace />} />
