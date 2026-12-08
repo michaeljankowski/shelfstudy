@@ -26,6 +26,7 @@ interface Props {
   onFlashcards: () => void;
   onAssignments: () => void;
   onCalendar: () => void;
+  onTimer: () => void;
   onComingSoon: (tool: string) => void;
 }
 
@@ -52,12 +53,12 @@ const PRODUCTIVITY = [
 ];
 const AVAILABLE_AI_TOOLS = new Set(['Explain this', 'Summarize', 'Study Guide', 'Flash Cards', 'Quiz Me', 'Connect Concepts']);
 const AVAILABLE_NOTE_TOOLS = new Set(['Extract Definitions', 'Extract Formulas']);
-const AVAILABLE_PRODUCTIVITY = new Set(['Assignments', 'Calendar']);
+const AVAILABLE_PRODUCTIVITY = new Set(['Assignments', 'Study Timer', 'Calendar']);
 
 export default function SidebarSections({
   notes, onOpenSourceTree, onChat, onQuiz, onSummarize, onConnectConcepts,
   onExtractDefinitions, onExtractFormulas, onStudyPlan, studyPlanActive,
-  pausedStudyPlan, onPauseStudyChat, onResumeStudyChat, onEndStudyChat, onFlashcards, onAssignments, onCalendar, onComingSoon,
+  pausedStudyPlan, onPauseStudyChat, onResumeStudyChat, onEndStudyChat, onFlashcards, onAssignments, onCalendar, onTimer, onComingSoon,
 }: Props) {
   const recent = notes.slice(0, 4);
 
@@ -82,6 +83,7 @@ export default function SidebarSections({
   const handleProductivityTool = (item: string) => {
     if (item === 'Assignments') return onAssignments();
     if (item === 'Calendar') return onCalendar();
+    if (item === 'Study Timer') return onTimer();
     return onComingSoon(item);
   };
 

@@ -1,5 +1,5 @@
 import axios from 'axios';
-import { Assignment, ChatSession, Class, FlashcardReviewResult, FlashcardSet, Folder, Grade, Note, OfficePreview, StoredChatMessage, StudyPlanContext } from './types';
+import { Assignment, ChatSession, Class, FlashcardReviewResult, FlashcardSet, Folder, Grade, Note, OfficePreview, StoredChatMessage, StudyPlanContext, StudySession } from './types';
 import { supabase } from './config/supabase';
 
 const API_BASE = '/api';
@@ -123,3 +123,15 @@ export const updateAssignment = (id: number, updates: { title?: string; dueDate?
 
 export const deleteAssignment = (id: number) =>
   axios.delete(`${API_BASE}/assignments/${id}`);
+
+export const getStudySessions = () =>
+  axios.get<StudySession[]>(`${API_BASE}/study-sessions`);
+
+export const startStudySession = (classId?: number) =>
+  axios.post<StudySession>(`${API_BASE}/study-sessions/start`, { classId });
+
+export const stopStudySession = (id: number) =>
+  axios.post<StudySession>(`${API_BASE}/study-sessions/${id}/stop`);
+
+export const deleteStudySession = (id: number) =>
+  axios.delete(`${API_BASE}/study-sessions/${id}`);
