@@ -1,9 +1,13 @@
+import { ReactNode, useEffect, useState } from 'react';
 import {
   BellRing, BookOpenCheck, BrainCircuit, Calculator, CalendarDays, ChevronRight,
   CircleStop, ClipboardList, FileText, FileText as SummaryIcon, Highlighter,
   Image as ImageIcon, Layers3, ListTodo, ListTree, MessageCircle, Network, Plus, Timer,
 } from 'lucide-react';
 import { Note } from '../types';
+import StudyTimerPopover from './StudyTimerPopover';
+import { useStudyTimer } from '../timer/StudyTimerProvider';
+import { formatClock, sessionMs } from '../utils/studyTime';
 import './SidebarSections.css';
 
 type Category = 'documents' | 'photos' | 'links' | 'notes';
@@ -26,7 +30,7 @@ interface Props {
   onFlashcards: () => void;
   onAssignments: () => void;
   onCalendar: () => void;
-  onTimer: () => void;
+  classId: number;
   onComingSoon: (tool: string) => void;
 }
 
@@ -58,9 +62,17 @@ const AVAILABLE_PRODUCTIVITY = new Set(['Assignments', 'Study Timer', 'Calendar'
 export default function SidebarSections({
   notes, onOpenSourceTree, onChat, onQuiz, onSummarize, onConnectConcepts,
   onExtractDefinitions, onExtractFormulas, onStudyPlan, studyPlanActive,
-  pausedStudyPlan, onPauseStudyChat, onResumeStudyChat, onEndStudyChat, onFlashcards, onAssignments, onCalendar, onTimer, onComingSoon,
+  pausedStudyPlan, onPauseStudyChat, onResumeStudyChat, onEndStudyChat, onFlashcards, onAssignments, onCalendar, classId, onComingSoon,
 }: Props) {
   const recent = notes.slice(0, 4);
+  const [timerOpen, setTimerOpen] = useState(false);
+
+  useEffect(() => {
+    if (!timerOpen) return;
+    const closeOnEscape = (event: KeyboardEvent) => { if (event.key === 'Escape') setTimerOpen(false); };
+    document.addEventListener('keydown', closeOnEscape);
+    return () => document.removeEventListener('keydown', closeOnEscape);
+  }, [timerOpen]);
 
   const handleAiTool = (item: string) => {
     switch (item) {
@@ -83,7 +95,7 @@ export default function SidebarSections({
   const handleProductivityTool = (item: string) => {
     if (item === 'Assignments') return onAssignments();
     if (item === 'Calendar') return onCalendar();
-    if (item === 'Study Timer') return onTimer();
+    if (item === 'Study Timer') return setTimerOpen((open) => !open);
     return onComingSoon(item);
   };
 
@@ -126,16 +138,30 @@ export default function SidebarSections({
         </section>
       )}
       <ToolGroup title="Note Tools" items={NOTE_TOOLS} onAction={handleNoteTool} availableItems={AVAILABLE_NOTE_TOOLS} />
-      <ToolGroup title="Productivity" items={PRODUCTIVITY} onAction={handleProductivityTool} availableItems={AVAILABLE_PRODUCTIVITY} />
+      <ToolGroup
+        title="Productivity"
+        items={PRODUCTIVITY}
+        onAction={handleProductivityTool}
+        availableItems={AVAILABLE_PRODUCTIVITY}
+        expandable={{ label: 'Study Timer', open: timerOpen, badge: <TimerBadge />, panel: <StudyTimerPopover classId={classId} /> }}
+      />
     </div>
   );
 }
 
-function ToolGroup({ title, items, onAction, availableItems }: {
+// the running time, shown on the button so a timer is visible even with the popup closed
+function TimerBadge() {
+  const { running, now } = useStudyTimer();
+  return running ? <span className="sidebar-timer-badge">{formatClock(sessionMs(running, now))}</span> : null;
+}
+
+function ToolGroup({ title, items, onAction, availableItems, expandable }: {
   title: string;
   items: { label: string; icon: typeof BrainCircuit }[];
   onAction: (item: string) => void;
   availableItems?: Set<string>;
+  // one item can open a panel directly under itself
+  expandable?: { label: string; open: boolean; badge: ReactNode; panel: ReactNode };
 }) {
   return (
     <div className="sidebar-section">
@@ -143,9 +169,16 @@ function ToolGroup({ title, items, onAction, availableItems }: {
       <ul className="sidebar-inert-list">
         {items.map(({ label, icon: Icon }) => (
           <li key={label}>
-            <button type="button" onClick={() => onAction(label)} title={availableItems?.has(label) ? undefined : `${label} is coming soon`}>
+            <button
+              type="button"
+              onClick={() => onAction(label)}
+              title={availableItems?.has(label) ? undefined : `${label} is coming soon`}
+              aria-expanded={expandable?.label === label ? expandable.open : undefined}
+            >
               <Icon size={16} /><span>{label}</span>
+              {expandable?.label === label && expandable.badge}
             </button>
+            {expandable?.label === label && expandable.open && expandable.panel}
           </li>
         ))}
       </ul>

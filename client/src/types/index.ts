@@ -85,6 +85,8 @@ export interface Class {
     class_id: number | null;
     started_at: string;        // ISO timestamps stamped by the server
     ended_at: string | null;   // null while the session is running
+    paused_at: string | null;  // set while paused
+    paused_ms: number;         // total time spent in earlier pauses
   }
 
   export interface Assignment {

@@ -186,6 +186,7 @@ export default function ClassWorkspace() {
           {sidebarView.mode === 'sections' ? (
             <SidebarSections
               notes={notes}
+              classId={id}
               onOpenSourceTree={(category) => setSidebarView({ mode: 'source-tree', category })}
               onChat={() => { setMainView('chat'); setNotice(null); setChatCommand('explain'); }}
               onQuiz={() => { setMainView('chat'); setNotice(null); setChatCommand('quiz'); }}
@@ -205,7 +206,6 @@ export default function ClassWorkspace() {
               onFlashcards={() => { setNotice(null); setMainView('flashcards'); }}
               onAssignments={() => { setNotice(null); setMainView('assignments'); }}
               onCalendar={() => navigate('/productivity/calendar')}
-              onTimer={() => navigate('/productivity/timer')}
               onComingSoon={(tool) => { setMainView('chat'); setNotice(tool); }}
             />
           ) : (

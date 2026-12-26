@@ -130,6 +130,12 @@ export const getStudySessions = () =>
 export const startStudySession = (classId?: number) =>
   axios.post<StudySession>(`${API_BASE}/study-sessions/start`, { classId });
 
+export const pauseStudySession = (id: number) =>
+  axios.post<StudySession>(`${API_BASE}/study-sessions/${id}/pause`);
+
+export const resumeStudySession = (id: number) =>
+  axios.post<StudySession>(`${API_BASE}/study-sessions/${id}/resume`);
+
 export const stopStudySession = (id: number) =>
   axios.post<StudySession>(`${API_BASE}/study-sessions/${id}/stop`);
 

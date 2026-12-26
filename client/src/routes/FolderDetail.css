@@ -56,7 +56,7 @@
 }
 
 .folder-detail-panel {
-  width: min(100%, 1080px);
+  width: 100%;
   min-height: 0;
   padding: 28px 0 40px;
   background: transparent;
@@ -64,7 +64,7 @@
 }
 
 .folder-detail-panel .folders-grid {
-  grid-template-columns: repeat(3, minmax(0, 1fr));
+  grid-template-columns: repeat(auto-fill, minmax(300px, 1fr));
   gap: 16px;
 }
 
@@ -89,6 +89,12 @@
   width: 62px;
   height: 72px;
   border-radius: var(--radius);
+}
+
+.folder-detail-panel .folder-card > .folder-card-icon svg {
+  width: 32px;
+  height: 32px;
+  stroke-width: 1.5;
 }
 
 .folder-detail-panel .folder-card-body {
