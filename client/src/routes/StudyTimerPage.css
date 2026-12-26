@@ -1,21 +1,21 @@
-.timer-page { display: flex; flex-direction: column; gap: var(--space-md); max-width: 760px; }
+.timer-page { display: flex; flex-direction: column; gap: var(--space-md); }
 
 .timer-header { display: flex; align-items: center; gap: var(--space-md); flex-wrap: wrap; padding: 0 var(--space-sm); }
 .timer-header h1 { font-size: clamp(1.9rem, 2.6vw, 2.6rem); font-weight: 400; line-height: 1.1; }
-.timer-error { color: var(--error); padding: 0 var(--space-sm); }
+
+/* clock on the left, numbers and history on the right, so a wide screen is used instead of left empty */
+.timer-layout { display: grid; grid-template-columns: minmax(320px, 5fr) minmax(320px, 6fr); gap: var(--space-md); align-items: start; }
+.timer-side { display: flex; flex-direction: column; gap: var(--space-md); min-width: 0; }
 
 .timer-card {
   display: flex;
   flex-direction: column;
   align-items: center;
-  gap: var(--space-md);
   padding: var(--space-xl, 32px) var(--space-lg);
   background: var(--bg-primary);
   border: 1px solid var(--border);
   border-radius: var(--radius-lg);
 }
-
-.timer-clock { font-size: clamp(3rem, 10vw, 5.5rem); font-weight: 300; line-height: 1; font-variant-numeric: tabular-nums; }
 
 .timer-class { display: flex; flex-direction: column; gap: 4px; width: min(100%, 320px); color: var(--text-secondary); font-size: .9rem; }
 .timer-class select {
@@ -28,8 +28,6 @@
   border-radius: var(--radius);
 }
 .timer-class select:disabled { opacity: .7; }
-
-.timer-action { display: inline-flex; align-items: center; justify-content: center; gap: var(--space-sm); min-width: 160px; min-height: 48px; }
 
 .timer-totals { display: grid; grid-template-columns: 1fr 1fr; gap: var(--space-md); }
 .timer-totals > div { display: flex; flex-direction: column; gap: 2px; padding: var(--space-md); background: var(--bg-primary); border: 1px solid var(--border); border-radius: var(--radius-lg); }
@@ -50,6 +48,10 @@
 .timer-delete { display: grid; place-items: center; width: 44px; height: 44px; color: var(--text-secondary); background: transparent; border: 0; border-radius: var(--radius); cursor: pointer; }
 .timer-delete:hover { color: var(--error); background: var(--bg-tertiary); }
 .timer-delete:focus-visible { outline: 3px solid rgba(var(--accent-rgb), .65); outline-offset: 2px; }
+
+@media (max-width: 900px) {
+  .timer-layout { grid-template-columns: 1fr; }
+}
 
 @media (max-width: 560px) {
   .timer-recent-list li { flex-wrap: wrap; gap: 0 var(--space-md); }

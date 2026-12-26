@@ -16,9 +16,9 @@ function seed() {
     { id: 20, owner_id: 'user-b', name: 'Biology' },
   ];
   tables.study_sessions = [
-    { id: 1, owner_id: 'user-a', class_id: 10, started_at: '2026-12-05T10:00:00.000Z', ended_at: '2026-12-05T11:00:00.000Z' },
-    { id: 2, owner_id: 'user-a', class_id: null, started_at: '2026-12-06T10:00:00.000Z', ended_at: '2026-12-06T10:30:00.000Z' },
-    { id: 3, owner_id: 'user-b', class_id: 20, started_at: '2026-12-06T09:00:00.000Z', ended_at: '2026-12-06T09:45:00.000Z' },
+    { id: 1, owner_id: 'user-a', class_id: 10, started_at: '2026-12-05T10:00:00.000Z', ended_at: '2026-12-05T11:00:00.000Z', paused_at: null, paused_ms: 0 },
+    { id: 2, owner_id: 'user-a', class_id: null, started_at: '2026-12-06T10:00:00.000Z', ended_at: '2026-12-06T10:30:00.000Z', paused_at: null, paused_ms: 0 },
+    { id: 3, owner_id: 'user-b', class_id: 20, started_at: '2026-12-06T09:00:00.000Z', ended_at: '2026-12-06T09:45:00.000Z', paused_at: null, paused_ms: 0 },
   ];
 }
 
@@ -43,7 +43,7 @@ function queryBuilder(table: string) {
       const running = table === 'study_sessions' && payload.ended_at == null
         && tables[table].some((row) => row.owner_id === payload.owner_id && row.ended_at == null);
       if (running) return { rows: [], error: { code: '23505', message: 'duplicate key value violates unique constraint' } };
-      const row = { id: nextId++, ended_at: null, ...payload };
+      const row = { id: nextId++, ended_at: null, paused_at: null, paused_ms: 0, ...payload };
       tables[table].push(row);
       return { rows: [row], error: null };
     }
@@ -90,7 +90,7 @@ function appAs(userId: string) {
   return app;
 }
 
-const running = (overrides: Row = {}) => ({ id: 50, owner_id: 'user-a', class_id: null, started_at: new Date(NOW.getTime() - HOUR).toISOString(), ended_at: null, ...overrides });
+const running = (overrides: Row = {}) => ({ id: 50, owner_id: 'user-a', class_id: null, started_at: new Date(NOW.getTime() - HOUR).toISOString(), ended_at: null, paused_at: null, paused_ms: 0, ...overrides });
 
 beforeEach(() => { seed(); vi.useFakeTimers({ toFake: ['Date'] }); vi.setSystemTime(NOW); });
 afterEach(() => vi.useRealTimers());
@@ -172,6 +172,21 @@ describe('POST /api/study-sessions/:id/stop', () => {
     expect(new Date(response.body.ended_at).getTime() - new Date(started).getTime()).toBe(MAX_SESSION_MS);
   });
 
+  it('counts only time studied toward the limit, so a long break does not shorten the session', async () => {
+    // 3 days on the clock, 2.9 of them paused: 2.4 hours studied, well under the limit
+    const started = new Date(NOW.getTime() - 3 * 24 * HOUR).toISOString();
+    tables.study_sessions.push(running({ started_at: started, paused_ms: 2.9 * 24 * HOUR }));
+    const response = await request(appAs('user-a')).post('/api/study-sessions/50/stop');
+    expect(response.body.ended_at).toBe(NOW.toISOString());
+  });
+
+  it('ends a paused session where the pause began, not at the time of the click', async () => {
+    const pausedAt = new Date(NOW.getTime() - 30 * 60_000).toISOString();
+    tables.study_sessions.push(running({ paused_at: pausedAt }));
+    const response = await request(appAs('user-a')).post('/api/study-sessions/50/stop');
+    expect(response.body).toMatchObject({ ended_at: pausedAt, paused_at: null });
+  });
+
   it('never ends before it started, even if the clock moved back', async () => {
     const started = new Date(NOW.getTime() + HOUR).toISOString();
     tables.study_sessions.push(running({ started_at: started }));
@@ -199,6 +214,73 @@ describe('POST /api/study-sessions/:id/stop', () => {
 
   it('rejects a malformed id', async () => {
     expect((await request(appAs('user-a')).post('/api/study-sessions/abc/stop')).status).toBe(400);
+  });
+});
+
+describe('POST /api/study-sessions/:id/pause', () => {
+  it('pauses a running session at the server time', async () => {
+    tables.study_sessions.push(running());
+    const response = await request(appAs('user-a')).post('/api/study-sessions/50/pause');
+    expect(response.status).toBe(200);
+    expect(response.body).toMatchObject({ paused_at: NOW.toISOString(), ended_at: null, paused_ms: 0 });
+  });
+
+  it('is idempotent: pausing again keeps the first pause time', async () => {
+    tables.study_sessions.push(running());
+    await request(appAs('user-a')).post('/api/study-sessions/50/pause');
+    vi.setSystemTime(new Date(NOW.getTime() + HOUR));
+    const again = await request(appAs('user-a')).post('/api/study-sessions/50/pause');
+    expect(again.body.paused_at).toBe(NOW.toISOString());
+  });
+
+  it('leaves a finished session alone', async () => {
+    const response = await request(appAs('user-a')).post('/api/study-sessions/1/pause');
+    expect(response.status).toBe(200);
+    expect(response.body).toMatchObject({ ended_at: '2026-12-05T11:00:00.000Z', paused_at: null });
+  });
+
+  it("gives another user's session the same 404 as a missing one, and does not pause it", async () => {
+    tables.study_sessions.push(running({ owner_id: 'user-b' }));
+    const foreign = await request(appAs('user-a')).post('/api/study-sessions/50/pause');
+    const missing = await request(appAs('user-a')).post('/api/study-sessions/999/pause');
+    expect(foreign.status).toBe(404);
+    expect(foreign.body).toEqual(missing.body);
+    expect(tables.study_sessions.find((row) => row.id === 50)?.paused_at).toBeNull();
+  });
+});
+
+describe('POST /api/study-sessions/:id/resume', () => {
+  it('adds the length of the pause to paused_ms and clears paused_at', async () => {
+    const pausedAt = new Date(NOW.getTime() - 10 * 60_000).toISOString();
+    tables.study_sessions.push(running({ paused_at: pausedAt, paused_ms: 5 * 60_000 }));
+    const response = await request(appAs('user-a')).post('/api/study-sessions/50/resume');
+    expect(response.status).toBe(200);
+    expect(response.body).toMatchObject({ paused_at: null, paused_ms: 15 * 60_000 });
+  });
+
+  it('is idempotent: resuming a session that is not paused changes nothing', async () => {
+    tables.study_sessions.push(running({ paused_ms: 60_000 }));
+    const response = await request(appAs('user-a')).post('/api/study-sessions/50/resume');
+    expect(response.body).toMatchObject({ paused_at: null, paused_ms: 60_000 });
+  });
+
+  it('resuming twice adds the pause once', async () => {
+    const pausedAt = new Date(NOW.getTime() - 10 * 60_000).toISOString();
+    tables.study_sessions.push(running({ paused_at: pausedAt }));
+    await request(appAs('user-a')).post('/api/study-sessions/50/resume');
+    vi.setSystemTime(new Date(NOW.getTime() + HOUR));
+    const again = await request(appAs('user-a')).post('/api/study-sessions/50/resume');
+    expect(again.body.paused_ms).toBe(10 * 60_000);
+  });
+
+  it("gives another user's session the same 404 as a missing one, and does not change it", async () => {
+    const pausedAt = new Date(NOW.getTime() - 60_000).toISOString();
+    tables.study_sessions.push(running({ owner_id: 'user-b', paused_at: pausedAt }));
+    const foreign = await request(appAs('user-a')).post('/api/study-sessions/50/resume');
+    const missing = await request(appAs('user-a')).post('/api/study-sessions/999/resume');
+    expect(foreign.status).toBe(404);
+    expect(foreign.body).toEqual(missing.body);
+    expect(tables.study_sessions.find((row) => row.id === 50)).toMatchObject({ paused_at: pausedAt, paused_ms: 0 });
   });
 });
 
