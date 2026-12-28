@@ -76,3 +76,65 @@ jobs:
           name: playwright-traces
           path: client/test-results/
           retention-days: 7
+
+  docker:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: docker/setup-buildx-action@v3
+
+      - name: Build server image
+        uses: docker/build-push-action@v6
+        with:
+          context: server
+          load: true
+          tags: shelfstudy-server:ci
+          cache-from: type=gha,scope=server
+          cache-to: type=gha,scope=server,mode=max
+
+      - name: Build client image
+        uses: docker/build-push-action@v6
+        with:
+          context: client
+          load: true
+          tags: shelfstudy-client:ci
+          build-args: |
+            VITE_SUPABASE_URL=https://test.supabase.co
+            VITE_SUPABASE_ANON_KEY=test-anon-key
+          cache-from: type=gha,scope=client
+          cache-to: type=gha,scope=client,mode=max
+
+      # The image runs in production mode, which needs Redis for rate limits. It must start and report
+      # healthy with only fake credentials, and refuse an unauthenticated API call.
+      - name: Smoke test the server container
+        run: |
+          docker network create ci
+          docker run -d --name redis --network ci redis:7-alpine
+          docker run -d --name api --network ci -p 3000:3000 \
+            -e REDIS_URL=redis://redis:6379 \
+            -e SUPABASE_URL=https://test.supabase.co -e SUPABASE_SERVICE_ROLE_KEY=fake -e OPENAI_API_KEY=fake \
+            shelfstudy-server:ci
+          for i in $(seq 1 20); do
+            [ "$(docker inspect -f '{{.State.Health.Status}}' api)" = healthy ] && break
+            sleep 3
+          done
+          docker inspect -f '{{.State.Health.Status}}' api | grep -x healthy || { docker logs api; exit 1; }
+          test "$(curl -s -o /dev/null -w '%{http_code}' http://localhost:3000/api/classes)" = 401
+
+      - name: Scan the server image for fixable HIGH and CRITICAL vulnerabilities
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        with:
+          image-ref: shelfstudy-server:ci
+          severity: HIGH,CRITICAL
+          ignore-unfixed: true
+          scanners: vuln
+          exit-code: '1'
+
+      - name: Scan the client image
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        with:
+          image-ref: shelfstudy-client:ci
+          severity: HIGH,CRITICAL
+          ignore-unfixed: true
+          scanners: vuln
+          exit-code: '1'

@@ -11,6 +11,7 @@ import ProductivityStatus from './routes/ProductivityStatus';
 import './styles/App.css';
 import { useAuth } from './auth/AuthProvider';
 import AuthPage from './routes/AuthPage';
+import { StudyTimerProvider } from './timer/StudyTimerProvider';
 
 function App() {
   const { session, loading, passwordRecovery, completePasswordRecovery } = useAuth();
@@ -19,6 +20,7 @@ function App() {
   if (!session) return <AuthPage />;
   return (
     <BrowserRouter>
+      <StudyTimerProvider>
       <Routes>
         <Route path="/" element={<IntroHero />} />
         <Route path="/folders" element={<FoldersGrid />} />
@@ -31,6 +33,7 @@ function App() {
         <Route path="/folders/:folderId" element={<FolderDetail />} />
         <Route path="/folders/:folderId/classes/:classId" element={<ClassWorkspace />} />
       </Routes>
+      </StudyTimerProvider>
     </BrowserRouter>
   );
 }

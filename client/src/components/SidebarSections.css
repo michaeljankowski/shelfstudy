@@ -20,3 +20,15 @@
 .study-chat-sidebar-status button:hover { background:rgba(177,80,63,.08); }
 .study-chat-sidebar-status button:focus-visible { outline:3px solid rgba(var(--accent-rgb),.4); outline-offset:2px; }
 @media (prefers-reduced-motion: reduce) { .sidebar-inert-list button { transition:none; } }
+
+/* the timer popup sits inside .sidebar-inert-list, whose button rules would otherwise flatten its buttons */
+.sidebar-timer-badge { margin-left:auto; color:var(--accent); font-size:.98rem; font-variant-numeric:tabular-nums; }
+.sidebar-inert-list .timer-popover { display:flex; flex-direction:column; gap:var(--space-sm); margin:6px 0 10px; padding:12px; background:var(--bg-primary); border:1px solid var(--border); border-radius:var(--radius-lg); box-shadow:var(--shadow-sm); }
+.timer-popover-caption { margin:0; color:var(--text-secondary); font-size:.9rem; text-align:center; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.timer-popover-link { align-self:center; color:var(--accent); font-size:.9rem; }
+.sidebar-inert-list .timer-popover .timer-action { width:auto; min-height:44px; padding:10px 14px; justify-content:center; gap:7px; border-radius:var(--radius-pill); font-size:.95rem; font-weight:600; text-align:center; }
+.sidebar-inert-list .timer-popover .btn-primary { background:var(--accent); color:#fff; border:0; }
+.sidebar-inert-list .timer-popover .btn-primary:hover { background:var(--accent-hover); padding-left:14px; }
+.sidebar-inert-list .timer-popover .btn-secondary { background:var(--bg-tertiary); color:var(--text-primary); border:1px solid var(--border); }
+.sidebar-inert-list .timer-popover .btn-secondary:hover { background:var(--bg-secondary); color:var(--text-primary); padding-left:14px; }
+.sidebar-inert-list .timer-popover svg { color:inherit; }

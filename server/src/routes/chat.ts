@@ -2,10 +2,10 @@ import { randomUUID } from 'node:crypto';
 import { Router } from 'express';
 import { supabase } from '../config/supabase.js';
 import { authenticatedUserId } from '../middleware/auth.js';
-import { askAboutNotes, generateFlashcards, generateQuiz } from '../services/openai.js';
+import { askAboutNotes, generateFlashcards, generateQuiz, summarizeConversation } from '../services/openai.js';
+import { ChatTurn, deriveChatTitle, HISTORY_TOKEN_BUDGET, MAX_UNSUMMARIZED_FETCH, selectHistory, turnsToSummarize } from '../services/chatContext.js';
 
 const router = Router();
-const MAX_CHAT_HISTORY_MESSAGES = 12;
 const MAX_CHAT_MESSAGE_LENGTH = 4_000;
 const MAX_STUDY_PLAN_LENGTH = 16_000;
 const MAX_STUDY_INSTRUCTIONS_LENGTH = 1_000;
@@ -152,29 +152,57 @@ router.post('/', async (req, res) => {
 
   const startedAt = Date.now();
   try {
-    const { data: recent } = await supabase.from('chat_messages').select('role,content')
+    // Everything after the last summarized message. The summary covers the rest.
+    const summarizedThrough = Number(session.summary_through_message_id);
+    let pendingQuery = supabase.from('chat_messages').select('id,role,content')
       .eq('session_id', sessionId).eq('owner_id', ownerId).eq('status', 'complete')
-      .lt('id', userMessage.id).order('id', { ascending: false }).limit(MAX_CHAT_HISTORY_MESSAGES);
-    const history = (recent ?? []).reverse() as Array<{ role: 'user' | 'assistant'; content: string }>;
+      .lt('id', userMessage.id);
+    if (Number.isSafeInteger(summarizedThrough) && summarizedThrough > 0) pendingQuery = pendingQuery.gt('id', summarizedThrough);
+    const { data: recent } = await pendingQuery.order('id', { ascending: false }).limit(MAX_UNSUMMARIZED_FETCH);
+    const pending = (recent ?? []).reverse() as ChatTurn[];
+    const history = selectHistory(pending, HISTORY_TOKEN_BUDGET).kept.map(({ role, content }) => ({ role, content }));
     const studyPlan = session.kind === 'study_plan' && isStudyPlan(session.study_plan) ? session.study_plan : undefined;
-    const reply = await askAboutNotes(message, session.class_id, ownerId, { noteId, studyPlan, history });
+    const answer = await askAboutNotes(message, session.class_id, ownerId, { noteId, studyPlan, history, summary: session.summary });
+    const reply = answer.text;
     const { data: assistantMessage, error } = await supabase.from('chat_messages').insert({
       session_id: sessionId, owner_id: ownerId, reply_to_message_id: userMessage.id,
       role: 'assistant', content: reply, status: 'complete', model: 'gpt-4o-mini',
-      prompt_version: 'chat-v1', latency_ms: Date.now() - startedAt,
+      prompt_version: 'chat-v2', latency_ms: Date.now() - startedAt,
+      input_tokens: answer.inputTokens, output_tokens: answer.outputTokens,
     }).select().single();
     if (error) throw error;
+    // Study Guide chats open with a fixed prompt, so only general chats are named after the first message.
+    const title = !session.title && session.kind === 'general' ? deriveChatTitle(message) : null;
     await Promise.all([
       supabase.from('chat_messages').update({ status: 'complete' }).eq('id', userMessage.id).eq('owner_id', ownerId),
-      supabase.from('chat_sessions').update({ updated_at: new Date().toISOString() }).eq('id', sessionId).eq('owner_id', ownerId),
+      supabase.from('chat_sessions').update({ updated_at: new Date().toISOString(), ...(title ? { title } : {}) }).eq('id', sessionId).eq('owner_id', ownerId),
     ]);
     res.json({ reply, message: assistantMessage, sessionId });
+    // Before migration 0010 the columns do not exist and the save would fail, so do not pay to summarize.
+    if ('summary_through_message_id' in session) {
+      await foldIntoSummary(sessionId, ownerId, session.summary ?? null, turnsToSummarize(pending));
+    }
   } catch (error) {
     await supabase.from('chat_messages').update({ status: 'failed' }).eq('id', userMessage.id).eq('owner_id', ownerId);
     console.error('Chat error:', error);
     res.status(500).json({ error: 'Chat failed' });
   }
 });
+
+// Runs after the reply is sent, so a slow or failed summary never delays or breaks the chat. On
+// failure the old summary stays and the same turns are retried after the next reply.
+async function foldIntoSummary(sessionId: string, ownerId: string, existingSummary: string | null, turns: ChatTurn[]) {
+  if (turns.length === 0) return;
+  try {
+    const summary = await summarizeConversation(existingSummary, turns);
+    const { error } = await supabase.from('chat_sessions')
+      .update({ summary, summary_through_message_id: turns[turns.length - 1].id })
+      .eq('id', sessionId).eq('owner_id', ownerId);
+    if (error) throw error;
+  } catch (error) {
+    console.error('Chat summary error:', error instanceof Error ? error.message : error);
+  }
+}
 
 router.post('/plan-suggestion', async (req, res) => {
   const ownerId = authenticatedUserId(req);
@@ -185,7 +213,7 @@ router.post('/plan-suggestion', async (req, res) => {
     return res.status(400).json({ error: 'A valid class and prompt are required' });
   }
   if (!(await ownedClassExists(classId, ownerId))) return res.status(404).json({ error: 'Class not found' });
-  const reply = await askAboutNotes(prompt, classId, ownerId, { noteId });
+  const { text: reply } = await askAboutNotes(prompt, classId, ownerId, { noteId });
   res.json({ reply });
 });
 

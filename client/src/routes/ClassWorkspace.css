@@ -18,5 +18,7 @@
 .class-workspace-sidebar.collapsed { width:0; opacity:0; overflow:hidden; }
 .class-workspace-main { min-width:0; flex:1; margin-left:8px; overflow:hidden; }
 .class-workspace-main .chat-container { height:100%; margin:0; }
+.class-chat-pane { height:100%; min-height:0; display:flex; flex-direction:column; }
+.class-chat-pane .chat-container { height:auto; flex:1; }
 @media (max-width: 760px) { .class-workspace { padding:4px; } .class-workspace-header { height:74px; grid-template-columns:1fr; margin-bottom:8px; } .class-workspace-wordmark { font-size:2rem; border-radius:20px; padding-left:16px; } .class-workspace-icon-btn { left:auto; right:54px; top:14px; } .class-workspace-class-picker { display:none; } .class-workspace-search { top:14px; right:8px; } .class-workspace-body { height:calc(100% - 82px); } .class-workspace-sidebar { width:290px; border-radius:20px; } .class-workspace-main { margin-left:4px; } .sidebar-section:nth-child(n) { min-height:0; } }
 @media (prefers-reduced-motion: reduce) { .class-workspace-sidebar { transition:none; } }
