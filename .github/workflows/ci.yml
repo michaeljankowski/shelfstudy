@@ -122,7 +122,7 @@ jobs:
           test "$(curl -s -o /dev/null -w '%{http_code}' http://localhost:3000/api/classes)" = 401
 
       - name: Scan the server image for fixable HIGH and CRITICAL vulnerabilities
-        uses: aquasecurity/trivy-action@0.28.0
+        uses: aquasecurity/trivy-action@915b19bbe73b92a6cf82a1bc12b087c9a19a5fe2 # v0.28.0
         with:
           image-ref: shelfstudy-server:ci
           severity: HIGH,CRITICAL
@@ -131,7 +131,7 @@ jobs:
           exit-code: '1'
 
       - name: Scan the client image
-        uses: aquasecurity/trivy-action@0.28.0
+        uses: aquasecurity/trivy-action@915b19bbe73b92a6cf82a1bc12b087c9a19a5fe2 # v0.28.0
         with:
           image-ref: shelfstudy-client:ci
           severity: HIGH,CRITICAL
