@@ -36,7 +36,19 @@ app.use('/api/flashcards/sets', aiRateLimit);
 app.use('/api/flashcards', flashcardsRouter);
 
 
-app.listen(PORT, () => {
+const server = app.listen(PORT, () => {
   console.log(`\n Server running on http://localhost:${PORT}`);
   console.log(` API endpoints available at http://localhost:${PORT}/api`);
 });
+
+// A deploy or `docker stop` sends SIGTERM. Stop taking connections, let in-flight requests (an AI
+// reply can take many seconds) finish, then exit 0. Without this, Node dies at once with code 143
+// and the student's chat message is cut off mid-answer.
+for (const signal of ['SIGTERM', 'SIGINT'] as const) {
+  process.once(signal, () => {
+    console.log(`${signal} received, finishing open requests`);
+    server.close(() => process.exit(0));
+    // Docker waits 10 seconds before SIGKILL; leave it a margin.
+    setTimeout(() => process.exit(1), 8_000).unref();
+  });
+}

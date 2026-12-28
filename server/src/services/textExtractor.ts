@@ -44,7 +44,7 @@ export async function extractTextFromBuffer(
       case 'application/vnd.openxmlformats-officedocument.presentationml.presentation':
       case 'application/vnd.ms-powerpoint': {
         const office = await parseOffice(buffer);
-        return office.toText();
+        return (await office.to('text')).value;
       }
 
       default:
