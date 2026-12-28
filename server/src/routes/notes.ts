@@ -7,6 +7,7 @@ import { prepareSource } from '../services/sourceIngestion.js';
 import { validateUploadedSource } from '../services/sourceValidation.js';
 import { BROWSER_URL_TTL_SECONDS, deleteImage, downloadSource, signSourceUrl, uploadSource } from '../services/storage.js';
 import { authenticatedUserId } from '../middleware/auth.js';
+import { indexNote } from '../services/retrieval.js';
 
 const router = Router();
 
@@ -113,6 +114,9 @@ router.post('/', admitUpload, receiveSource, async (req, res) => {
     }
 
     console.log('Note created:', data.id);
+    // Chunks make chat search possible. If this fails the note is still saved; chat indexes it on first use.
+    await indexNote({ id: data.id, class_id: numericClassId, owner_id: ownerId, extracted_text: prepared.extractedText })
+      .catch((indexError) => console.error('Could not index note:', indexError?.message ?? indexError));
     res.json(data);
   } catch (error: any) {
     console.error('Error creating note:', error.message);

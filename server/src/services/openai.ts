@@ -5,6 +5,10 @@ import { Flashcard } from '../types/index.js';
 import { cardFrontsAreSimilar, normalizeEvidence, pointsAtUnseenContext } from './flashcardChecks.js';
 import { normalizeExtractedText } from './sourceText.js';
 import { MODEL_FETCH_URL_TTL_SECONDS, signSourceUrl } from './storage.js';
+import { embedTexts, embeddingsEnabled } from './embeddings.js';
+import { embedMissingChunks, indexNote, indexedNoteIds, matchChunks, openingChunks, searchChunks } from './retrieval.js';
+import { buildChunkContext, buildTsQuery, fuseRankings, RetrievedChunk, RETRIEVAL_LIMIT } from './retrievalQuery.js';
+import { buildSummaryInput, ChatTurn, clampSummary, SUMMARY_SYSTEM_PROMPT, summaryMessage } from './chatContext.js';
 
 interface GeneratedFlashcard extends Flashcard {
   evidence: string;
@@ -37,7 +41,16 @@ interface ChatOptions {
   noteId?: number;
   studyPlan?: ActiveStudyPlan;
   history?: ChatHistoryMessage[];
+  summary?: string | null;
 }
+
+export interface ChatAnswer {
+  text: string;
+  inputTokens: number | null;
+  outputTokens: number | null;
+}
+
+const plainAnswer = (text: string): ChatAnswer => ({ text, inputTokens: null, outputTokens: null });
 
 dotenv.config();
 
@@ -62,6 +75,7 @@ const DOCUMENT_TYPES = [
 
 const MAX_CHAT_CONTEXT_CHARACTERS = 100_000;
 const MAX_CLASS_IMAGES = 3;
+const PINNED_NOTE_LIMIT = 3;
 const SEARCH_STOP_WORDS = new Set([
   'about', 'after', 'again', 'also', 'answer', 'class', 'could', 'does', 'explain',
   'from', 'have', 'into', 'notes', 'question', 'should', 'study', 'summarize',
@@ -73,42 +87,66 @@ export async function askAboutNotes(
   message: string,
   classId: number,
   ownerId: string,
-  { noteId, studyPlan, history = [] }: ChatOptions = {},
-): Promise<string> {
+  { noteId, studyPlan, history = [], summary }: ChatOptions = {},
+): Promise<ChatAnswer> {
   try {
     let query = supabase
       .from('notes')
-      .select('id, filename, extracted_text, file_type, image_url')
+      .select('id, filename, file_type, image_url')
       .eq('class_id', classId)
       .eq('owner_id', ownerId);
     if (noteId !== undefined && !studyPlan) query = query.eq('id', noteId);
 
-    const { data: notes, error } = await query;
+    const { data: noteList, error } = await query;
     if (error) throw error;
 
-    if (!notes || notes.length === 0) {
-      return noteId === undefined
+    if (!noteList || noteList.length === 0) {
+      return plainAnswer(noteId === undefined
         ? "I don't see any notes uploaded for this class yet. Please upload some notes first!"
-        : 'That selected source is no longer available. Unselect it or choose another source.';
+        : 'That selected source is no longer available. Unselect it or choose another source.');
     }
 
-    const sourceQuery = [
+    const searchTerms = [
       message,
-      ...history.filter(({ role }) => role === 'user').slice(-3).map(({ content }) => content),
+      ...history.filter(({ role }) => role === 'user').slice(-3).map(({ content }) => content).reverse(),
       studyPlan?.instructions,
       studyPlan?.outline,
-    ].filter(Boolean).join('\n');
-    const rankedSources = pinChatSources(
-      rankChatSources(notes, sourceQuery),
-      [noteId, studyPlan?.guideNoteId].filter((id): id is number => id !== undefined),
-    );
-    const sourceContext = buildChatContext(rankedSources);
-    const visualSources = rankedSources
-      .filter((source) => !hasUsefulText(source.extracted_text) && source.file_type.startsWith('image/'))
-      .slice(0, studyPlan ? MAX_CLASS_IMAGES : (noteId === undefined ? MAX_CLASS_IMAGES : 1));
+    ];
+    const pinnedIds = [noteId, studyPlan?.guideNoteId].filter((id): id is number => id !== undefined);
+    const maxImages = studyPlan ? MAX_CLASS_IMAGES : (noteId === undefined ? MAX_CLASS_IMAGES : 1);
+
+    let sourceContext: string;
+    let visualSources: Array<{ filename: string | null; image_url: string }>;
+    const retrieved = await retrieveSources(noteList, ownerId, classId, { noteId, studyPlan: Boolean(studyPlan), pinnedIds, searchTerms })
+      .catch((retrievalError) => {
+        // Usually migration 0011 has not run yet. Fall back to sending whole notes.
+        console.error('Retrieval unavailable, sending whole notes:', retrievalError?.message ?? retrievalError);
+        return null;
+      });
+    if (retrieved) {
+      sourceContext = retrieved.context;
+      visualSources = retrieved.visualSources.slice(0, maxImages);
+    } else {
+      let fullQuery = supabase
+        .from('notes')
+        .select('id, filename, extracted_text, file_type, image_url')
+        .eq('class_id', classId)
+        .eq('owner_id', ownerId);
+      if (noteId !== undefined && !studyPlan) fullQuery = fullQuery.eq('id', noteId);
+      const { data: notes, error: fullError } = await fullQuery;
+      if (fullError) throw fullError;
+      const rankedSources = pinChatSources(
+        rankChatSources(notes ?? [], searchTerms.filter(Boolean).join('\n')),
+        pinnedIds,
+      );
+      sourceContext = buildChatContext(rankedSources);
+      visualSources = rankedSources
+        .filter((source) => !hasUsefulText(source.extracted_text) && source.file_type.startsWith('image/'))
+        .slice(0, maxImages);
+    }
 
     if (!sourceContext && visualSources.length === 0) {
-      return "I couldn't find readable material in these sources. Select a specific source or upload a clearer copy.";
+      return plainAnswer("I couldn't find readable material in these sources. Select a specific source or upload a clearer copy.");
     }
 
     const userContent: any[] = [{ type: 'text', text: message }];
@@ -136,6 +174,7 @@ export async function askAboutNotes(
           role: 'system',
           content: systemInstruction,
         },
+        ...(summaryMessage(summary) ? [summaryMessage(summary)!] : []),
         ...history,
         {
           role: 'user',
@@ -145,15 +184,99 @@ export async function askAboutNotes(
       max_tokens: 700,
     });
 
-    return response.choices[0]?.message?.content || 'No response generated';
+    return {
+      text: response.choices[0]?.message?.content || 'No response generated',
+      inputTokens: response.usage?.prompt_tokens ?? null,
+      outputTokens: response.usage?.completion_tokens ?? null,
+    };
   } catch (error: any) {
     // Only log the status. The full error can contain the signed link.
     console.error('OpenAI error:', error.status ?? error.code ?? error.name);
-    if (error.status === 401) return 'Invalid OpenAI API key. Please check your .env file.';
-    if (error.status === 429) return 'Rate limit reached. Please try again in a moment.';
-    if (error.status === 400) return 'Bad request to OpenAI. The file might be too large or corrupted.';
-    return 'The AI service ran into an error. Please try again.';
+    if (error.status === 401) return plainAnswer('Invalid OpenAI API key. Please check your .env file.');
+    if (error.status === 429) return plainAnswer('Rate limit reached. Please try again in a moment.');
+    if (error.status === 400) return plainAnswer('Bad request to OpenAI. The file might be too large or corrupted.');
+    return plainAnswer('The AI service ran into an error. Please try again.');
   }
+}
+
+// Folds turns that fell out of the history window into the running summary. Throws on failure:
+// the caller leaves the summary untouched and retries with the next reply.
+export async function summarizeConversation(existingSummary: string | null, dropped: ChatTurn[]): Promise<string> {
+  const response = await openai.chat.completions.create({
+    model: 'gpt-4o-mini',
+    messages: [
+      { role: 'system', content: SUMMARY_SYSTEM_PROMPT },
+      { role: 'user', content: buildSummaryInput(existingSummary, dropped) },
+    ],
+    max_tokens: 400,
+    temperature: 0.2,
+  });
+  const summary = response.choices[0]?.message?.content?.trim();
+  if (!summary) throw new Error('The model returned no summary.');
+  return clampSummary(summary);
+}
+
+interface NoteHeader {
+  id: number;
+  filename: string | null;
+  file_type: string;
+  image_url: string;
+}
+
+// Finds the passages that answer this message. Throws when search is unavailable (migration 0011 not applied).
+async function retrieveSources(
+  notes: NoteHeader[],
+  ownerId: string,
+  classId: number,
+  { noteId, studyPlan, pinnedIds, searchTerms }: { noteId?: number; studyPlan: boolean; pinnedIds: number[]; searchTerms: Array<string | undefined> },
+): Promise<{ context: string; visualSources: NoteHeader[] }> {
+  const indexed = await indexedNoteIds(ownerId, classId);
+
+  // Notes uploaded before chunking existed are indexed the first time their class is chatted about.
+  const unindexedIds = notes.filter(({ id }) => !indexed.has(id)).map(({ id }) => id);
+  if (unindexedIds.length > 0) {
+    const { data: rows, error } = await supabase.from('notes').select('id, class_id, owner_id, extracted_text')
+      .in('id', unindexedIds).eq('owner_id', ownerId).not('extracted_text', 'is', null);
+    if (error) throw error;
+    for (const row of rows ?? []) {
+      if (!hasUsefulText(row.extracted_text)) continue;
+      await indexNote(row);
+      indexed.add(row.id);
+    }
+  }
+
+  const visualSources = notes.filter(({ id, file_type }) => !indexed.has(id) && file_type.startsWith('image/'));
+  const tsQuery = buildTsQuery(searchTerms);
+
+  // Keyword search always runs. When embeddings are on, a search by meaning runs beside it and the
+  // two rankings are merged, so a question worded differently from the notes can still find them.
+  let queryVector: number[] | null = null;
+  if (embeddingsEnabled()) {
+    await embedMissingChunks(ownerId, classId).catch((embedError) => console.error('Could not embed chunks:', embedError?.message ?? embedError));
+    queryVector = await embedTexts([(searchTerms[0] ?? '').slice(0, 2_000)]).then(([vector]) => vector)
+      .catch((embedError) => { console.error('Could not embed question:', embedError?.message ?? embedError); return null; });
+  }
+  const searchWithin = async (withinNote: number | undefined, limit: number) => {
+    const lists: RetrievedChunk[][] = [];
+    if (tsQuery) lists.push(await searchChunks(ownerId, classId, tsQuery, withinNote, limit));
+    if (queryVector) lists.push(await matchChunks(ownerId, classId, queryVector, withinNote, limit));
+    return lists.length > 1 ? fuseRankings(lists, limit) : (lists[0] ?? []);
+  };
+
+  const found: RetrievedChunk[] = [];
+  const take = (chunks: RetrievedChunk[]) => {
+    for (const chunk of chunks) if (!found.some(({ id }) => id === chunk.id)) found.push(chunk);
+  };
+
+  // In a study plan the selected and guide notes always contribute; otherwise a selected note is the only source.
+  if (studyPlan) for (const id of pinnedIds) take(await searchWithin(id, PINNED_NOTE_LIMIT));
+  take(await searchWithin(studyPlan ? undefined : noteId, RETRIEVAL_LIMIT));
+  if (found.length === 0 && indexed.size > 0) {
+    take(await openingChunks(ownerId, classId, studyPlan ? pinnedIds[0] : noteId));
+  }
+
+  const filenames = new Map(notes.map(({ id, filename }) => [id, filename]));
+  return { context: buildChunkContext(found, filenames), visualSources };
 }
 
 function pinChatSources(sources: ChatSource[], sourceIds: number[]): ChatSource[] {
