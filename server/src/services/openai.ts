@@ -10,7 +10,7 @@ import { embedMissingChunks, indexNote, indexedNoteIds, matchChunks, openingChun
 import { buildChunkContext, buildTsQuery, fuseRankings, RetrievedChunk, RETRIEVAL_LIMIT } from './retrievalQuery.js';
 import { buildSummaryInput, ChatTurn, clampSummary, SUMMARY_SYSTEM_PROMPT, summaryMessage } from './chatContext.js';
 
-interface GeneratedFlashcard extends Flashcard {
+export interface GeneratedFlashcard extends Flashcard {
   evidence: string;
 }
 
@@ -440,7 +440,7 @@ export async function generateFlashcards(
     throw new Error('The model did not return any grounded, original flashcards.');
   }
 
-  return result.usable.slice(0, numCards);
+  return result.usable.slice(0, numCards).map(({ front, back }) => ({ front, back }));
 }
 
 export const MAX_FLASHCARD_SOURCE_CHARS = 120_000;
@@ -453,7 +453,7 @@ export interface RejectedCard {
 }
 
 export interface CardGeneration {
-  usable: Flashcard[];   // evidence found in the source, not about unseen context, not a repeat of a previous front
+  usable: GeneratedFlashcard[];   // evidence found in the source, not about unseen context, not a repeat of a previous front
   requested: number;     // candidates asked from the model (a few extra when fronts are excluded)
   ungrounded: number;    // evidence not found in the source
   unseenContext: number; // front points at "the notes", "Q2", "Chapter 19": unanswerable without the original
@@ -548,7 +548,7 @@ export async function generateCardsFromText(
       result.repeated++;
       result.rejected.push({ ...card, reason: 'repeated' });
     } else {
-      result.usable.push({ front: card.front, back: card.back });
+      result.usable.push({ front: card.front, back: card.back, evidence: card.evidence });
     }
   }
   return result;

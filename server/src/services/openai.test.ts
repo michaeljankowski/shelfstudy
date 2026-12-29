@@ -2,15 +2,30 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 const create = vi.fn();
 vi.mock('openai', () => ({ default: class { chat = { completions: { create } }; responses = { create: vi.fn() }; } }));
-vi.mock('../config/supabase.js', () => ({ supabase: {} }));
+// generateFlashcards reads the class's notes; every other test here takes the source text directly
+const notesQuery: any = {
+  select: () => notesQuery,
+  eq: () => notesQuery,
+  then: (resolve: (value: unknown) => void) =>
+    resolve({ data: [{ id: 1, extracted_text: SOURCE, file_type: 'application/pdf', image_url: '' }], error: null }),
+};
+vi.mock('../config/supabase.js', () => ({ supabase: { from: () => notesQuery } }));
 
-const { generateCardsFromText } = await import('./openai.js');
+const { generateCardsFromText, generateFlashcards } = await import('./openai.js');
 
 const SOURCE = 'Cells have a membrane. Mitochondria make ATP. Osmosis moves water across a membrane.';
 const reply = (cards: unknown[]) => ({ choices: [{ message: { content: JSON.stringify({ cards }) } }] });
 const modelCard = (front: string, back: string, evidence: string) => ({ front, back, evidence });
 
 beforeEach(() => create.mockReset());
+
+describe('generateFlashcards', () => {
+  it('returns only front and back, so chat never sends the evidence quote to the browser', async () => {
+    create.mockResolvedValue(reply([modelCard('Which organelle produces ATP?', 'Mitochondria', 'Mitochondria make ATP')]));
+    const cards = await generateFlashcards(10, 'user-a', { numCards: 1 });
+    expect(cards).toEqual([{ front: 'Which organelle produces ATP?', back: 'Mitochondria' }]);
+  });
+});
 
 describe('generateCardsFromText', () => {
   it('keeps grounded cards, drops cards whose evidence is not in the source, and counts both', async () => {
@@ -22,7 +37,8 @@ describe('generateCardsFromText', () => {
     const result = await generateCardsFromText(SOURCE, { numCards: 3 });
     expect(result.usable.map((card) => card.front)).toEqual(['Which organelle produces ATP?', 'What does osmosis move?']);
     expect(result).toMatchObject({ requested: 3, ungrounded: 1, repeated: 0 });
-    expect(Object.keys(result.usable[0]).sort()).toEqual(['back', 'front']);   // evidence is not passed on
+    // kept so the set builder can tell which passage a card came from
+    expect(result.usable[0]).toEqual({ front: 'Which organelle produces ATP?', back: 'Mitochondria', evidence: 'Mitochondria make ATP' });
     expect(result.rejected).toEqual([
       { front: 'What do ribosomes make?', back: 'Lipids', evidence: 'Ribosomes make lipids', reason: 'ungrounded' },
     ]);

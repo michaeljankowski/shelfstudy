@@ -71,8 +71,16 @@ function queryBuilder(table: string) {
 }
 
 const generateFlashcards = vi.fn();
+const generateCardsFromText = vi.fn();
+const indexNote = vi.fn();
+const searchChunks = vi.fn();
 vi.mock('../config/supabase.js', () => ({ supabase: { from: (table: string) => queryBuilder(table) } }));
-vi.mock('../services/openai.js', () => ({ generateFlashcards }));
+vi.mock('../services/openai.js', () => ({
+  generateFlashcards,
+  generateCardsFromText,
+  hasUsefulText: (value: string | null) => typeof value === 'string' && value.trim().length >= 20,
+}));
+vi.mock('../services/retrieval.js', () => ({ indexNote, searchChunks }));
 
 const { default: flashcardsRouter } = await import('./flashcards.js');
 
@@ -84,8 +92,14 @@ function appAs(userId: string) {
   return app;
 }
 
+// distinct sentences, so every passage of the note reads differently
+const NOTE_TEXT = Array.from({ length: 500 }, (_, i) => `Fact number ${i} is about cells.`).join(' ');
+const passage = (word: string) => `${word} fact. `.repeat(Math.ceil(2_400 / (word.length + 7))).slice(0, 2_400);
+const chunkRow = (over: Row = {}): Row => ({ note_id: 1, class_id: 10, owner_id: 'user-a', chunk_index: 0, content: passage('Alpha'), ...over });
+const sentText = (call = 0): string => generateCardsFromText.mock.calls[call][0];
+
 const card = (over: Row = {}): Row => ({
-  id: 1, owner_id: 'user-a', class_id: 10, note_id: 1, front: 'Front', back: 'Back',
+  id: 1, owner_id: 'user-a', class_id: 10, note_id: 1, chunk_index: null, front: 'Front', back: 'Back',
   stability: 4, difficulty: 5, last_reviewed_at: daysAgo(4), due_at: NOW, reps: 3, lapses: 0, last_lapse_at: null,
   ...over,
 });
@@ -104,15 +118,24 @@ beforeEach(() => {
       { id: 30, owner_id: 'user-a', exam_date: null },
     ],
     notes: [
-      { id: 1, class_id: 10, owner_id: 'user-a', file_type: 'application/pdf', extracted_text: 'x'.repeat(16_000) },
+      { id: 1, class_id: 10, owner_id: 'user-a', file_type: 'application/pdf', extracted_text: NOTE_TEXT },
       { id: 2, class_id: 20, owner_id: 'user-b', file_type: 'application/pdf', extracted_text: 'y'.repeat(16_000) },
     ],
     flashcards: [card()],
     review_log: [],
+    note_chunks: [],
   };
   generateFlashcards.mockReset();
   generateFlashcards.mockImplementation(async (_classId: number, _ownerId: string, options: { numCards: number }) =>
     Array.from({ length: options.numCards }, (_, i) => ({ front: `Q${i}`, back: `A${i}` })));
+  generateCardsFromText.mockReset();
+  generateCardsFromText.mockImplementation(async (text: string, options: { numCards: number }) => ({
+    usable: Array.from({ length: options.numCards }, (_, i) => ({ front: `Q${i}`, back: `A${i}`, evidence: text.slice(0, 40) })),
+  }));
+  indexNote.mockReset();
+  indexNote.mockResolvedValue(0);
+  searchChunks.mockReset();
+  searchChunks.mockResolvedValue([]);
 });
 
 afterEach(() => vi.useRealTimers());
@@ -271,6 +294,9 @@ describe('POST /api/flashcards/sets', () => {
     expect(foreign.status).toBe(404);
     expect(foreign.body).toEqual(missing.body);
     expect(generateFlashcards).not.toHaveBeenCalled();
+    expect(generateCardsFromText).not.toHaveBeenCalled();
+    expect(indexNote).not.toHaveBeenCalled();
+    expect(searchChunks).not.toHaveBeenCalled();
     expect(db.flashcards).toHaveLength(1);
   });
 
@@ -281,9 +307,9 @@ describe('POST /api/flashcards/sets', () => {
     expect(response.body.cards).toHaveLength(20);
     expect(response.body.sessionId).toMatch(/^[0-9a-f-]{36}$/);
     for (const item of response.body.cards) expect(Object.keys(item).sort()).toEqual(['back', 'front', 'id']);
-    expect(generateFlashcards).toHaveBeenCalledWith(10, 'user-a', expect.objectContaining({ noteId: 1, numCards: 20, focus: 'chapter 4' }));
+    expect(generateCardsFromText).toHaveBeenCalledWith(expect.any(String), expect.objectContaining({ numCards: 20, focus: 'chapter 4' }));
     expect(db.flashcards).toHaveLength(20);
-    expect(db.flashcards.every((row) => row.owner_id === 'user-a' && row.class_id === 10 && row.note_id === 1)).toBe(true);
+    expect(db.flashcards.every((row) => row.owner_id === 'user-a' && row.class_id === 10 && row.note_id === 1 && row.chunk_index === 0)).toBe(true);
     expect(db.flashcards[0]).toMatchObject({
       stability: 1, difficulty: 5, last_reviewed_at: new Date(NOW).toISOString(), due_at: daysAgo(-1),
     });
@@ -294,7 +320,7 @@ describe('POST /api/flashcards/sets', () => {
     const response = await build('user-a', { classId: 10 });
     expect(response.body.cards[0]).toEqual({ id: 7, front: 'Hard one', back: 'Back' });
     expect(response.body.cards).toHaveLength(20);
-    expect(generateFlashcards).toHaveBeenCalledWith(10, 'user-a', expect.objectContaining({ numCards: 19, excludeFronts: ['Hard one'] }));
+    expect(generateCardsFromText).toHaveBeenCalledWith(expect.any(String), expect.objectContaining({ numCards: 19, excludeFronts: ['Hard one'] }));
   });
 
   it('serves a card from an abandoned set before making new ones', async () => {
@@ -303,7 +329,7 @@ describe('POST /api/flashcards/sets', () => {
     const response = await build('user-a', { classId: 10 });
     expect(response.body.cards[0]).toEqual({ id: 8, front: 'Unseen', back: 'Back' });
     expect(response.body.cards).toHaveLength(20);
-    expect(generateFlashcards).toHaveBeenCalledWith(10, 'user-a', expect.objectContaining({ numCards: 19 }));
+    expect(generateCardsFromText).toHaveBeenCalledWith(expect.any(String), expect.objectContaining({ numCards: 19 }));
   });
 
   it('never uses another users card, even one that carries this class id', async () => {
@@ -311,7 +337,7 @@ describe('POST /api/flashcards/sets', () => {
     const response = await build('user-a', { classId: 10 });
     expect(response.status).toBe(200);
     expect(response.body.cards.some((item: Row) => item.front === 'FOREIGN')).toBe(false);
-    expect(generateFlashcards.mock.calls[0][2].excludeFronts).toEqual([]);
+    expect(generateCardsFromText.mock.calls[0][1].excludeFronts).toEqual([]);
   });
 
   it('never makes cards from another users note, even one that carries this class id', async () => {
@@ -319,29 +345,31 @@ describe('POST /api/flashcards/sets', () => {
     db.notes.push({ id: 3, class_id: 10, owner_id: 'user-b', file_type: 'application/pdf', extracted_text: 'z'.repeat(80_000) });
     const response = await build('user-a', { classId: 10 });
     expect(response.status).toBe(200);
-    expect(generateFlashcards.mock.calls.map((call) => call[2].noteId)).toEqual([1]);
+    expect(generateCardsFromText).toHaveBeenCalledTimes(1);
+    expect(sentText()).not.toContain('z'.repeat(40));
     expect(db.flashcards.every((row) => row.note_id === 1)).toBe(true);
   });
 
   it('follows the size in the request, kept between 10 and 40', async () => {
     db.flashcards = [];
     await build('user-a', { classId: 10, size: 12 });
-    expect(generateFlashcards.mock.calls[0][2].numCards).toBe(12);
-    generateFlashcards.mockClear();
+    expect(generateCardsFromText.mock.calls[0][1].numCards).toBe(12);
+    generateCardsFromText.mockClear();
     db.flashcards = [];
     await build('user-a', { classId: 10, size: 3 });
-    expect(generateFlashcards.mock.calls[0][2].numCards).toBe(10);
+    expect(generateCardsFromText.mock.calls[0][1].numCards).toBe(10);
   });
 
   it('answers 409 when there is nothing to study', async () => {
     const response = await build('user-a', { classId: 30 });
     expect(response.status).toBe(409);
     expect(generateFlashcards).not.toHaveBeenCalled();
+    expect(generateCardsFromText).not.toHaveBeenCalled();
   });
 
   it('answers 502 when the model fails and there is nothing to reuse', async () => {
     db.flashcards = [];
-    generateFlashcards.mockRejectedValue(Object.assign(new Error('signed https://x/y?token=secret'), { status: 500 }));
+    generateCardsFromText.mockRejectedValue(Object.assign(new Error('signed https://x/y?token=secret'), { status: 500 }));
     const response = await build('user-a', { classId: 10 });
     expect(response.status).toBe(502);
     expect(JSON.stringify(response.body)).not.toContain('secret');
@@ -359,5 +387,84 @@ describe('POST /api/flashcards/sets', () => {
     const response = await build('user-a', body);
     expect(response.status).toBe(400);
     expect(generateFlashcards).not.toHaveBeenCalled();
+    expect(generateCardsFromText).not.toHaveBeenCalled();
+  });
+});
+
+describe('POST /api/flashcards/sets by passage', () => {
+  const build = (user: string, body: Row) => request(appAs(user)).post('/api/flashcards/sets').send(body);
+
+  it('never reads another users passages, even ones that carry this class id', async () => {
+    db.flashcards = [];
+    db.note_chunks = [
+      chunkRow(),
+      chunkRow({ note_id: 2, owner_id: 'user-b', content: passage('FOREIGN') }),
+    ];
+    const response = await build('user-a', { classId: 10, prompt: 'alpha' });
+    expect(response.status).toBe(200);
+    expect(sentText()).not.toContain('FOREIGN');
+    expect(searchChunks).toHaveBeenCalledWith('user-a', 10, 'alpha', undefined, expect.any(Number));
+    expect(indexNote).not.toHaveBeenCalled();
+  });
+
+  it('splits a note into passages the first time, for the caller only', async () => {
+    db.flashcards = [];
+    const response = await build('user-a', { classId: 10 });
+    expect(response.status).toBe(200);
+    expect(indexNote).toHaveBeenCalledTimes(1);
+    expect(indexNote).toHaveBeenCalledWith({ id: 1, class_id: 10, owner_id: 'user-a', extracted_text: NOTE_TEXT });
+  });
+
+  it('still makes cards when saving the passages fails', async () => {
+    db.flashcards = [];
+    indexNote.mockRejectedValue(new Error('note_chunks is missing'));
+    const response = await build('user-a', { classId: 10 });
+    expect(response.status).toBe(200);
+    expect(response.body.cards).toHaveLength(20);
+  });
+
+  it('records the passage each new card came from', async () => {
+    db.flashcards = [];
+    db.note_chunks = [chunkRow(), chunkRow({ chunk_index: 1, content: passage('Beta') })];
+    generateCardsFromText.mockImplementation(async (_text: string, options: { numCards: number }) => ({
+      usable: Array.from({ length: options.numCards }, (_, i) => ({ front: `Q${i}`, back: `A${i}`, evidence: i % 2 ? 'beta fact' : 'Alpha fact.' })),
+    }));
+    await build('user-a', { classId: 10, size: 6 });
+    expect(db.flashcards.map((row) => row.chunk_index)).toEqual([0, 1, 0, 1, 0, 1]);
+  });
+
+  it('only sends passages that still have cards to give', async () => {
+    db.note_chunks = [chunkRow(), chunkRow({ chunk_index: 1, content: passage('Beta') })];
+    db.flashcards = [1, 2, 3].map((id) => card({ id, chunk_index: 0, reps: 2, last_reviewed_at: NOW, due_at: daysAgo(-30), stability: 60 }));
+    await build('user-a', { classId: 10, size: 10 });
+    expect(sentText()).toContain('Beta fact.');
+    expect(sentText()).not.toContain('Alpha fact.');
+  });
+
+  it('makes new cards only from passages that match the prompt', async () => {
+    db.flashcards = [];
+    db.note_chunks = [chunkRow(), chunkRow({ chunk_index: 1, content: passage('Beta') })];
+    searchChunks.mockResolvedValue([{ id: 9, noteId: 1, chunkIndex: 1, content: passage('Beta'), score: 1 }]);
+    await build('user-a', { classId: 10, prompt: 'beta' });
+    expect(sentText()).toContain('Beta fact.');
+    expect(sentText()).not.toContain('Alpha fact.');
+  });
+
+  it('uses every passage when nothing matches the prompt', async () => {
+    db.flashcards = [];
+    db.note_chunks = [chunkRow(), chunkRow({ chunk_index: 1, content: passage('Beta') })];
+    await build('user-a', { classId: 10, prompt: 'gamma' });
+    expect(sentText()).toContain('Alpha fact.');
+    expect(sentText()).toContain('Beta fact.');
+  });
+
+  it('makes cards from an image note as a whole, with no passage', async () => {
+    db.flashcards = [];
+    db.notes = [{ id: 5, class_id: 10, owner_id: 'user-a', file_type: 'image/png', extracted_text: null }];
+    const response = await build('user-a', { classId: 10 });
+    expect(response.status).toBe(200);
+    expect(generateFlashcards).toHaveBeenCalledWith(10, 'user-a', expect.objectContaining({ noteId: 5, numCards: 5 }));
+    expect(generateCardsFromText).not.toHaveBeenCalled();
+    expect(db.flashcards.every((row) => row.note_id === 5 && row.chunk_index === null)).toBe(true);
   });
 });
