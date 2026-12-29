@@ -10,15 +10,7 @@
   font-size: clamp(2rem, 2.45vw, 2.75rem); font-weight: 400; line-height: 1;
   color: var(--accent); text-decoration: none; flex-shrink: 0; width: 224px;
 }
-.app-shell-search {
-  flex: 1 1 auto; max-width: 760px; min-height: 52px; display: flex; align-items: center;
-  gap: var(--space-sm); background: var(--bg-tertiary); border: 1px solid transparent;
-  border-radius: var(--radius-pill); padding: 10px 20px; color: var(--text-muted);
-}
-.app-shell-search input { flex: 1; border: none; background: none; font: inherit; font-size: clamp(1.05rem, 1.35vw, 1.35rem); color: var(--text-primary); min-width: 0; }
-.app-shell-search input::placeholder { color: var(--text-muted); }
-.app-shell-search input:focus { outline: none; }
-.app-shell-search-placeholder { color: var(--text-muted); font-size: clamp(1.05rem, 1.35vw, 1.35rem); }
+.app-shell-search { flex: 1 1 auto; max-width: 760px; min-width: 0; }
 .app-shell-header-actions { display: flex; gap: 8px; margin-left: auto; flex-shrink: 0; }
 .app-shell-icon-btn { width: 44px; height: 44px; display: flex; align-items: center; justify-content: center; background: none; border: 1px solid transparent; border-radius: var(--radius); color: var(--text-secondary); text-decoration: none; transition: background 150ms ease, color 150ms ease, border-color 150ms ease; }
 .app-shell-icon-btn:hover { background: var(--bg-tertiary); color: var(--text-primary); }
@@ -36,7 +28,6 @@
 @media (max-width: 1000px) {
   .app-shell-header { min-height: 88px; padding: 16px 24px; }
   .app-shell-wordmark { min-width: 0; font-size: 2rem; }
-  .app-shell-search { min-height: 48px; padding: 8px 16px; }
   .app-shell-nav { width: 210px; padding: 14px 12px; }
   .app-shell-nav-item { min-height: 52px; font-size: 1.1rem; border-radius: var(--radius-lg); gap: var(--space-sm); }
   .app-shell-nav-section { margin-top: var(--space-md); padding-top: var(--space-md); }
@@ -47,9 +38,7 @@
 @media (max-width: 620px) {
   .app-shell-header { min-height: 64px; gap: 12px; padding: 12px 16px; }
   .app-shell-wordmark { width: auto; font-size: 1.65rem; }
-  .app-shell-search { display: none; }
   .app-shell-header-actions { display: none; }
-  .app-shell-search { min-width: 0; }
   .app-shell-nav { width: 60px; padding: 12px 6px; }
   .app-shell-nav-item { justify-content: center; padding: 10px; font-size: 0; }
   .app-shell-nav-item svg { width: 22px; height: 22px; }

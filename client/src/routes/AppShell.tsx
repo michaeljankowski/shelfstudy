@@ -8,22 +8,19 @@ import {
   Folder,
   ListTodo,
   NotebookPen,
-  Search,
   Timer,
   Trash2,
   LogOut,
 } from 'lucide-react';
 import './AppShell.css';
 import { useAuth } from '../auth/AuthProvider';
+import GlobalSearch from '../components/GlobalSearch';
 
 interface Props {
   children: ReactNode;
-  searchQuery?: string;
-  onSearchChange?: (value: string) => void;
 }
 
-export default function AppShell({ children, searchQuery, onSearchChange }: Props) {
-  const searchable = onSearchChange !== undefined;
+export default function AppShell({ children }: Props) {
   const { signOut } = useAuth();
 
   return (
@@ -32,19 +29,8 @@ export default function AppShell({ children, searchQuery, onSearchChange }: Prop
         <Link to="/folders" className="app-shell-wordmark">
           ShelfStudy
         </Link>
-        <div className="app-shell-search" role={searchable ? undefined : 'search'} aria-label={searchable ? undefined : 'Global search is not available on this page'}>
-          <Search size={18} aria-hidden="true" />
-          {searchable ? (
-            <input
-              type="text"
-              placeholder="Search folders..."
-              aria-label="Search folders"
-              value={searchQuery ?? ''}
-              onChange={(e) => onSearchChange?.(e.target.value)}
-            />
-          ) : (
-            <span className="app-shell-search-placeholder">Search notes, classes, or ask AI...</span>
-          )}
+        <div className="app-shell-search" role="search">
+          <GlobalSearch />
         </div>
         <div className="app-shell-header-actions">
           <NavLink to="/productivity/calendar" className="app-shell-icon-btn" aria-label="Calendar" title="Calendar">
