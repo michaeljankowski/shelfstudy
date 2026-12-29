@@ -1,11 +1,12 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Link, useNavigate, useParams } from 'react-router-dom';
-import { Menu, ChevronDown, Search } from 'lucide-react';
+import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom';
+import { Menu, ChevronDown } from 'lucide-react';
 import { ChatMessage, ChatSession, Class, Note } from '../types';
 import { createChatSession, getChatMessages, getChatSessions, getClass, getClasses, getNotesByClass, updateChatSession, updateStudyPlan } from '../api';
 import AssignmentList from '../components/AssignmentList';
 import ChatInterface from '../components/ChatInterface';
 import ConversationBar from '../components/ConversationBar';
+import GlobalSearch from '../components/GlobalSearch';
 import FlashcardStudy from '../components/FlashcardStudy';
 import SidebarSections from '../components/SidebarSections';
 import SourceTree from '../components/SourceTree';
@@ -15,6 +16,9 @@ import './ClassWorkspace.css';
 
 const CLASS_MENU_COMPACT_LIMIT = 10;
 const CLASS_MENU_RECENT_LIMIT = 5;
+
+type MainView = 'chat' | 'flashcards' | 'assignments';
+const MAIN_VIEWS: readonly MainView[] = ['chat', 'flashcards', 'assignments'];
 
 type SidebarView =
   | { mode: 'sections' }
@@ -38,7 +42,19 @@ export default function ClassWorkspace() {
   const [classMenuOpen, setClassMenuOpen] = useState(false);
   const [chatCommand, setChatCommand] = useState<'connect' | 'definitions' | 'formulas' | 'quiz' | 'summarize' | 'explain' | 'study-plan' | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
-  const [mainView, setMainView] = useState<'chat' | 'flashcards' | 'assignments'>('chat');
+  // The open tool lives in the URL (?view=flashcards) so Back and reload return to it. Chat is the default
+  // and has no parameter. Each change adds a history entry; an unknown value falls back to chat.
+  const [searchParams, setSearchParams] = useSearchParams();
+  const requestedView = searchParams.get('view');
+  const mainView: MainView = MAIN_VIEWS.find((view) => view === requestedView) ?? 'chat';
+  const setMainView = (view: MainView) => {
+    if (view === mainView) return;
+    setSearchParams((previous) => {
+      const next = new URLSearchParams(previous);
+      if (view === 'chat') next.delete('view'); else next.set('view', view);
+      return next;
+    });
+  };
   const [studyPlanBuilderOpen, setStudyPlanBuilderOpen] = useState(false);
   const [activeStudyPlan, setActiveStudyPlan] = useState<StudyPlanDraft | null>(null);
   const [generalSessions, setGeneralSessions] = useState<ChatSession[]>([]);
@@ -249,7 +265,7 @@ export default function ClassWorkspace() {
             </div>
           )}
         </div>
-        <button type="button" className="class-workspace-search" aria-label="Search is coming soon" title="Search is coming soon" onClick={() => setNotice('Search')}><Search size={34} strokeWidth={2.1} /></button>
+        <div className="class-workspace-search"><GlobalSearch variant="icon" /></div>
       </header>
       <div className="class-workspace-body">
         <aside className={`class-workspace-sidebar${sidebarCollapsed ? ' collapsed' : ''}`}>

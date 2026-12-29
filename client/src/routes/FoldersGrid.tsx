@@ -18,7 +18,6 @@ export default function FoldersGrid() {
   const [classCounts, setClassCounts] = useState<Record<number, number>>({});
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
-  const [search, setSearch] = useState('');
   const [openMenuId, setOpenMenuId] = useState<number | null>(null);
   const [showCreate, setShowCreate] = useState(false);
   const [newName, setNewName] = useState('');
@@ -63,11 +62,7 @@ export default function FoldersGrid() {
   }, []);
 
   const visibleFolders = useMemo(() => {
-    const filtered = folders.filter((folder) => (
-      folder.name.toLowerCase().includes(search.toLowerCase())
-    ));
-
-    return [...filtered].sort((a, b) => {
+    return [...folders].sort((a, b) => {
       if (sortBy === 'name-asc') return a.name.localeCompare(b.name);
       if (sortBy === 'name-desc') return b.name.localeCompare(a.name);
       if (sortBy === 'created-desc') {
@@ -84,7 +79,7 @@ export default function FoldersGrid() {
       if (lastOpened[b.id]) return 1;
       return Date.parse(b.created_at) - Date.parse(a.created_at);
     });
-  }, [classCounts, folders, lastOpened, search, sortBy]);
+  }, [classCounts, folders, lastOpened, sortBy]);
 
   const handleCreate = async () => {
     const name = newName.trim();
@@ -133,7 +128,7 @@ export default function FoldersGrid() {
   };
 
   return (
-    <AppShell searchQuery={search} onSearchChange={setSearch}>
+    <AppShell>
       <div className="folders-panel">
         <div className="folders-grid-header">
           <div className="folders-grid-heading">
@@ -165,8 +160,8 @@ export default function FoldersGrid() {
       ) : visibleFolders.length === 0 ? (
         <div className="empty-state">
           <FolderOpen size={40} className="empty-state-icon" aria-hidden="true" />
-          <h3>{folders.length === 0 ? 'No folders yet' : 'No folders match your search'}</h3>
-          <p>{folders.length === 0 ? 'Create one to start organizing your classes.' : 'Try a different search term.'}</p>
+          <h3>No folders yet</h3>
+          <p>Create one to start organizing your classes.</p>
         </div>
       ) : (
         <div className="folders-grid">
