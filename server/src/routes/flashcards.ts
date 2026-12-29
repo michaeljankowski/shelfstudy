@@ -2,10 +2,14 @@ import { randomUUID } from 'node:crypto';
 import { Router } from 'express';
 import { supabase } from '../config/supabase.js';
 import { authenticatedUserId } from '../middleware/auth.js';
-import { generateFlashcards } from '../services/openai.js';
+import { chunkText } from '../services/chunker.js';
+import { chunkSources, limitToNotes, passageOf, type ChunkRow } from '../services/flashcardSources.js';
+import { generateCardsFromText, generateFlashcards, hasUsefulText } from '../services/openai.js';
+import { indexNote, searchChunks } from '../services/retrieval.js';
+import { buildTsQuery } from '../services/retrievalQuery.js';
 import {
   DEFAULT_CONFIG, buildSet, chooseSetSize, newCard, reaskGap, recall, review,
-  type CardState, type Grade, type NoteInfo, type SetCard,
+  type CardState, type Grade, type SetCard, type SourceInfo,
 } from '../services/scheduler.js';
 
 const router = Router();
@@ -20,13 +24,17 @@ const MAX_CARDS_LOADED = 2_000;
 const MAX_GENERATION_NOTES = 4;   // every note in a set is one model call
 const MAX_FRONTS_SENT = 20;       // fronts sent to the model so it does not repeat a card
 const IMAGE_NOTE_CAPACITY = 5;    // images have no text until they are read, so guess
+const MAX_CHUNKS_LOADED = 5_000;
+const FOCUS_PASSAGES = 12;        // passages that match a prompt, offered for new cards
+const PASSAGE_SEPARATOR = '\n\n---\n\n';
 
-const CARD_COLUMNS = 'id, class_id, note_id, front, back, stability, difficulty, last_reviewed_at, due_at, reps, lapses, last_lapse_at';
+const CARD_COLUMNS = 'id, class_id, note_id, chunk_index, front, back, stability, difficulty, last_reviewed_at, due_at, reps, lapses, last_lapse_at';
 
 interface CardRow {
   id: number;
   class_id: number;
   note_id: number | null;
+  chunk_index: number | null;
   front: string;
   back: string;
   stability: number;
@@ -66,6 +74,44 @@ function toCardState(row: CardRow, onExam: boolean): CardState {
   };
 }
 
+interface NoteRow {
+  id: number;
+  file_type: string;
+  extracted_text: string | null;
+}
+
+// The passages of the class's notes. A note from before chunking is split now, the same way
+// indexNote splits it, so a failed save only costs searching it later, not this set.
+async function classPassages(ownerId: string, classId: number, textNotes: NoteRow[]): Promise<ChunkRow[]> {
+  const { data, error } = await supabase.from('note_chunks').select('note_id, chunk_index, content')
+    .eq('owner_id', ownerId).eq('class_id', classId)
+    .order('note_id', { ascending: true }).order('chunk_index', { ascending: true })
+    .limit(MAX_CHUNKS_LOADED);
+  if (error) throw error;
+  const passages = (data ?? []) as ChunkRow[];
+  const indexed = new Set(passages.map((row) => row.note_id));
+  for (const note of textNotes) {
+    if (indexed.has(note.id)) continue;
+    passages.push(...chunkText(note.extracted_text ?? '').map(({ index, content }) => ({ note_id: note.id, chunk_index: index, content })));
+    await indexNote({ id: note.id, class_id: classId, owner_id: ownerId, extracted_text: note.extracted_text })
+      .catch((indexError) => console.error('Could not index note for flashcards:', indexError?.message ?? indexError));
+  }
+  return passages;
+}
+
+// The passages that match the prompt, or null when none do or search is unavailable.
+async function focusPassages(ownerId: string, classId: number, focus: string): Promise<Set<string> | null> {
+  const tsQuery = buildTsQuery([focus]);
+  if (!tsQuery) return null;
+  try {
+    const hits = await searchChunks(ownerId, classId, tsQuery, undefined, FOCUS_PASSAGES);
+    return hits.length ? new Set(hits.map((hit) => `${hit.noteId}:${hit.chunkIndex}`)) : null;
+  } catch (error: any) {
+    console.error('Flashcard focus search failed:', error?.message ?? error);
+    return null;
+  }
+}
+
 // Builds the next set. Existing cards come from the scheduler's mix. New cards are made
 // from the notes that have the most left to ask, then saved so they can be scheduled.
 router.post('/sets', async (req, res) => {
@@ -94,34 +140,66 @@ router.post('/sets', async (req, res) => {
     ]);
     if (notesResult.error) throw notesResult.error;
     if (cardsResult.error) throw cardsResult.error;
-    const notes = (notesResult.data ?? []) as { id: number; file_type: string; extracted_text: string | null }[];
+    const notes = (notesResult.data ?? []) as NoteRow[];
     const rows = (cardsResult.data ?? []) as CardRow[];
 
-    // How much each note still has to give: its length in cards, minus the cards it already has.
-    // This is a rough guess until sources are split into smaller pieces.
+    // What is left to ask is counted per passage of a note. A note with no readable text yet (an
+    // unread image or scan) is one source whose size is guessed, as before passages existed.
+    const { charsPerCard } = DEFAULT_CONFIG.set;
+    const textNotes = notes.filter((note) => hasUsefulText(note.extracted_text));
+    let passages = chunkSources(await classPassages(ownerId, classId, textNotes), rows, charsPerCard);
     const cardsPerNote = new Map<number, number>();
     for (const row of rows) if (row.note_id !== null) cardsPerNote.set(row.note_id, (cardsPerNote.get(row.note_id) ?? 0) + 1);
-    const chars = (note: { extracted_text: string | null }) => note.extracted_text?.trim().length ?? 0;
-    const noteInfos: NoteInfo[] = notes
+    const chars = (note: NoteRow) => note.extracted_text?.trim().length ?? 0;
+    let wholeNotes = notes
+      .filter((note) => !hasUsefulText(note.extracted_text))
       .map((note) => {
-        const total = chars(note) > 0 ? Math.ceil(chars(note) / DEFAULT_CONFIG.set.charsPerCard) : note.file_type.startsWith('image/') ? IMAGE_NOTE_CAPACITY : 0;
-        return { id: note.id, unaskedCapacity: Math.max(0, total - (cardsPerNote.get(note.id) ?? 0)), onExam: deadline !== undefined };
-      })
-      .sort((a, b) => b.unaskedCapacity - a.unaskedCapacity || a.id - b.id)
-      .slice(0, MAX_GENERATION_NOTES);
+        const total = chars(note) > 0 ? Math.ceil(chars(note) / charsPerCard) : note.file_type.startsWith('image/') ? IMAGE_NOTE_CAPACITY : 0;
+        return { noteId: note.id, chunkIndex: null, content: null, capacity: Math.max(0, total - (cardsPerNote.get(note.id) ?? 0)) };
+      });
+
+    // A prompt narrows new cards to the passages about it. A note with no text cannot be searched,
+    // so it is left out when some passage matched.
+    const wanted = focus ? await focusPassages(ownerId, classId, focus) : null;
+    if (wanted) {
+      passages = passages.filter((source) => wanted.has(`${source.noteId}:${source.chunkIndex}`));
+      wholeNotes = [];
+    }
+
+    const sources = limitToNotes<{ noteId: number; chunkIndex: number | null; content: string | null; capacity: number }>(
+      [...passages, ...wholeNotes], MAX_GENERATION_NOTES,
+    );
+    const sourceInfos: SourceInfo[] = sources.map((source, i) => ({ id: i + 1, unaskedCapacity: source.capacity, onExam: deadline !== undefined }));
 
     const size = chooseSetSize(requestedSize, notes.reduce((sum, note) => sum + chars(note), 0));
     const setCards: SetCard[] = rows.map((row) => ({ ...toCardState(row, deadline !== undefined), id: row.id, noteId: row.note_id ?? 0 }));
-    const plan = buildSet({ cards: setCards, notes: noteInfos, size, now: nowDays, deadline });
+    const plan = buildSet({ cards: setCards, sources: sourceInfos, size, now: nowDays, deadline });
 
-    const created: { noteId: number; front: string; back: string }[] = [];
-    for (const target of plan.generate) {
-      const fronts = rows.filter((row) => row.note_id === target.noteId).slice(-MAX_FRONTS_SENT).map((row) => row.front);
+    // One model call per note: its chosen passages go together, and each card is matched back to
+    // the passage its evidence quote came from.
+    const perNote = new Map<number, { chunkIndex: number | null; content: string | null; count: number }[]>();
+    for (const { sourceId, count } of plan.generate) {
+      const source = sources[sourceId - 1];
+      perNote.set(source.noteId, [...(perNote.get(source.noteId) ?? []), { chunkIndex: source.chunkIndex, content: source.content, count }]);
+    }
+
+    const created: { noteId: number; chunkIndex: number | null; front: string; back: string }[] = [];
+    for (const [noteId, targets] of perNote) {
+      const count = targets.reduce((sum, target) => sum + target.count, 0);
+      const fronts = rows.filter((row) => row.note_id === noteId).slice(-MAX_FRONTS_SENT).map((row) => row.front);
+      const numCards = Math.min(20, count);
       try {
-        const made = await generateFlashcards(classId, ownerId, {
-          numCards: Math.min(20, target.count), noteId: target.noteId, focus, excludeFronts: fronts,
-        });
-        created.push(...made.map((card) => ({ noteId: target.noteId, front: card.front, back: card.back })));
+        const chosen = targets.flatMap(({ chunkIndex, content }) => chunkIndex === null || content === null ? [] : [{ chunkIndex, content }]);
+        if (chosen.length === 0) {
+          const made = await generateFlashcards(classId, ownerId, { numCards, noteId, focus, excludeFronts: fronts });
+          created.push(...made.map((card) => ({ noteId, chunkIndex: null, front: card.front, back: card.back })));
+        } else {
+          const text = chosen.map(({ content }) => content).join(PASSAGE_SEPARATOR);
+          const { usable } = await generateCardsFromText(text, { numCards, focus, excludeFronts: fronts });
+          created.push(...usable.slice(0, numCards).map((card) => ({
+            noteId, chunkIndex: passageOf(card.evidence, chosen), front: card.front, back: card.back,
+          })));
+        }
       } catch (error: any) {
         // only the status, the full error can carry a signed link
         console.error('Flashcard generation error:', error?.status ?? error?.code ?? error?.name);
@@ -137,6 +215,7 @@ router.post('/sets', async (req, res) => {
           owner_id: ownerId,
           class_id: classId,
           note_id: card.noteId,
+          chunk_index: card.chunkIndex,
           front: card.front.slice(0, 1000),
           back: card.back.slice(0, 2000),
           stability: fresh.S,

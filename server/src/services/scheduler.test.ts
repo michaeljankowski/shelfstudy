@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import {
   buildSet, chooseSetSize, currentCard, newCard, nextInterval, priority, reaskGap, recall, review,
   sessionDone, startSession, submitAnswer, urgency,
-  type CardState, type Grade, type NoteInfo, type SetCard,
+  type CardState, type Grade, type SourceInfo, type SetCard,
 } from './scheduler.js';
 
 // reps 1: a card the student has already answered, unless a test says otherwise
@@ -161,12 +161,12 @@ describe('buildSet', () => {
   const struggled = (id: number) => setCard(id, 1, { S: 1, last: -100, due: -99 });
   // S = 10, seen 11 days ago: recall about 89%, due but not struggled
   const due = (id: number) => setCard(id, 1, { S: 10, last: 0, due: 10 });
-  const notes = (...caps: number[]): NoteInfo[] => caps.map((unaskedCapacity, i) => ({ id: i + 1, unaskedCapacity }));
+  const sources = (...caps: number[]): SourceInfo[] => caps.map((unaskedCapacity, i) => ({ id: i + 1, unaskedCapacity }));
   const ids = (from: number, n: number) => Array.from({ length: n }, (_, i) => from + i);
 
   it('mixes 40% struggled, 40% not asked yet and 20% due', () => {
     const cards = [...ids(1, 10).map(struggled), ...ids(11, 10).map(due)];
-    const plan = buildSet({ cards, notes: notes(50), size: 20, now: 11 });
+    const plan = buildSet({ cards, sources: sources(50), size: 20, now: 11 });
     expect(plan.reuse.filter((id) => id <= 10)).toHaveLength(8);
     expect(plan.reuse.filter((id) => id > 10)).toHaveLength(4);
     expect(plan.generate.reduce((sum, g) => sum + g.count, 0)).toBe(8);
@@ -174,69 +174,69 @@ describe('buildSet', () => {
   });
 
   it('fills the whole first set from material not asked yet', () => {
-    const plan = buildSet({ cards: [], notes: notes(30), size: 20, now: 0 });
+    const plan = buildSet({ cards: [], sources: sources(30), size: 20, now: 0 });
     expect(plan.reuse).toEqual([]);
-    expect(plan.generate).toEqual([{ noteId: 1, count: 20 }]);
+    expect(plan.generate).toEqual([{ sourceId: 1, count: 20 }]);
   });
 
   it('uses the cards left over when nothing new is left to ask', () => {
-    const plan = buildSet({ cards: ids(1, 30).map(struggled), notes: [], size: 20, now: 11 });
+    const plan = buildSet({ cards: ids(1, 30).map(struggled), sources: [], size: 20, now: 11 });
     expect(plan.reuse).toHaveLength(20);
     expect(plan.generate).toEqual([]);
   });
 
   it('makes a smaller set when there is not enough of anything', () => {
-    const plan = buildSet({ cards: ids(1, 5).map(struggled), notes: [], size: 20, now: 11 });
+    const plan = buildSet({ cards: ids(1, 5).map(struggled), sources: [], size: 20, now: 11 });
     expect(plan.size).toBe(5);
   });
 
-  it('spreads new cards over the notes', () => {
-    const plan = buildSet({ cards: [], notes: notes(10, 10), size: 8, now: 0 });
-    expect(plan.generate).toEqual([{ noteId: 1, count: 4 }, { noteId: 2, count: 4 }]);
+  it('spreads new cards over the sources', () => {
+    const plan = buildSet({ cards: [], sources: sources(10, 10), size: 8, now: 0 });
+    expect(plan.generate).toEqual([{ sourceId: 1, count: 4 }, { sourceId: 2, count: 4 }]);
   });
 
   it('does not ask for more cards than a note can give', () => {
-    const plan = buildSet({ cards: [], notes: notes(2, 50), size: 20, now: 0 });
-    expect(plan.generate.find((g) => g.noteId === 1)!.count).toBe(2);
+    const plan = buildSet({ cards: [], sources: sources(2, 50), size: 20, now: 0 });
+    expect(plan.generate.find((g) => g.sourceId === 1)!.count).toBe(2);
     expect(plan.generate.reduce((sum, g) => sum + g.count, 0)).toBe(20);
   });
 
-  it('starts with exam notes when there is a deadline', () => {
-    const exam: NoteInfo[] = [{ id: 1, unaskedCapacity: 5 }, { id: 2, unaskedCapacity: 5, onExam: true }];
-    expect(buildSet({ cards: [], notes: exam, size: 1, now: 0, deadline: 10 }).generate).toEqual([{ noteId: 2, count: 1 }]);
-    expect(buildSet({ cards: [], notes: exam, size: 1, now: 0 }).generate).toEqual([{ noteId: 1, count: 1 }]);
+  it('starts with exam sources when there is a deadline', () => {
+    const exam: SourceInfo[] = [{ id: 1, unaskedCapacity: 5 }, { id: 2, unaskedCapacity: 5, onExam: true }];
+    expect(buildSet({ cards: [], sources: exam, size: 1, now: 0, deadline: 10 }).generate).toEqual([{ sourceId: 2, count: 1 }]);
+    expect(buildSet({ cards: [], sources: exam, size: 1, now: 0 }).generate).toEqual([{ sourceId: 1, count: 1 }]);
   });
 
   it('puts exam cards first among struggled cards when the deadline is near', () => {
     const cards = [setCard(1, 1, { S: 1, last: 0, due: 1 }), setCard(2, 1, { S: 1, last: 0, due: 1, onExam: true })];
-    expect(buildSet({ cards, notes: [], size: 2, now: 5, deadline: 6 }).reuse).toEqual([2, 1]);
+    expect(buildSet({ cards, sources: [], size: 2, now: 5, deadline: 6 }).reuse).toEqual([2, 1]);
   });
 
   describe('cards made but never answered', () => {
     const unseen = (id: number) => setCard(id, 1, { reps: 0, last: 0, due: 1 });
 
     it('come before new material, even on the first day when they are not due yet', () => {
-      const plan = buildSet({ cards: ids(1, 5).map(unseen), notes: notes(50), size: 20, now: 0.5 });
+      const plan = buildSet({ cards: ids(1, 5).map(unseen), sources: sources(50), size: 20, now: 0.5 });
       expect(plan.reuse).toEqual([1, 2, 3, 4, 5]);
       expect(plan.generate.reduce((sum, g) => sum + g.count, 0)).toBe(15);
       expect(plan.size).toBe(20);
     });
 
     it('are never counted as struggled or due, however long they sat', () => {
-      const plan = buildSet({ cards: [unseen(1)], notes: [], size: 20, now: 100 });
+      const plan = buildSet({ cards: [unseen(1)], sources: [], size: 20, now: 100 });
       expect(plan.reuse).toEqual([1]);
       expect(plan.size).toBe(1);
     });
 
     it('make the whole set when there are enough of them', () => {
-      const plan = buildSet({ cards: ids(1, 30).map(unseen), notes: notes(50), size: 20, now: 3 });
+      const plan = buildSet({ cards: ids(1, 30).map(unseen), sources: sources(50), size: 20, now: 3 });
       expect(plan.reuse).toHaveLength(20);
       expect(plan.generate).toEqual([]);
     });
 
     it('do not take the place of struggled and due cards', () => {
       const cards = [...ids(1, 10).map(struggled), ...ids(11, 10).map(due), ...ids(21, 30).map(unseen)];
-      const plan = buildSet({ cards, notes: [], size: 20, now: 11 });
+      const plan = buildSet({ cards, sources: [], size: 20, now: 11 });
       expect(plan.reuse.filter((id) => id <= 10)).toHaveLength(8);
       expect(plan.reuse.filter((id) => id > 10 && id <= 20)).toHaveLength(4);
       expect(plan.reuse.filter((id) => id > 20)).toHaveLength(8);

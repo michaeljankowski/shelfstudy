@@ -134,15 +134,16 @@ export interface SetCard extends CardState {
   noteId: number;
 }
 
-export interface NoteInfo {
+// A source is one passage of a note, or a whole note that has no text yet (an unread image).
+export interface SourceInfo {
   id: number;
-  unaskedCapacity: number;   // cards still left to make from this note
+  unaskedCapacity: number;   // cards still left to make from this source
   onExam?: boolean;
 }
 
 export interface SetPlan {
   reuse: number[];                                  // existing card ids, struggled first, then due
-  generate: { noteId: number; count: number }[];    // new cards to make per note
+  generate: { sourceId: number; count: number }[];  // new cards to make per source
   size: number;
 }
 
@@ -161,17 +162,17 @@ export function chooseSetSize(requested?: number, contentChars?: number, config 
 // Not asked yet = made but never answered cards first, then new material.
 // A short pool is filled from not-asked-yet, then from leftover struggled and due cards.
 export function buildSet(
-  input: { cards: SetCard[]; notes: NoteInfo[]; size: number; now: number; deadline?: number },
+  input: { cards: SetCard[]; sources: SourceInfo[]; size: number; now: number; deadline?: number },
   config = DEFAULT_CONFIG,
 ): SetPlan {
-  const { cards, notes, size, now, deadline } = input;
+  const { cards, sources, size, now, deadline } = input;
   const byPriority = (a: SetCard, b: SetCard) => priority(b, now, deadline, config) - priority(a, now, deadline, config) || a.id - b.id;
 
   const unseen = cards.filter((c) => c.reps === 0).sort((a, b) => a.id - b.id);
   const seen = cards.filter((c) => c.reps > 0);
   const struggled = seen.filter((c) => recall(c, now) < config.struggledBelow).sort(byPriority);
   const due = seen.filter((c) => recall(c, now) >= config.struggledBelow && now >= c.due).sort(byPriority);
-  const open = notes
+  const open = sources
     .filter((n) => n.unaskedCapacity > 0)
     .sort((a, b) => Number(deadline !== undefined && !!b.onExam) - Number(deadline !== undefined && !!a.onExam) || b.unaskedCapacity - a.unaskedCapacity || a.id - b.id);
   const unaskedTotal = unseen.length + open.reduce((sum, n) => sum + n.unaskedCapacity, 0);
@@ -197,16 +198,16 @@ export function buildSet(
   const takeUnseen = Math.min(takeUnasked, unseen.length);
   const takeNew = takeUnasked - takeUnseen;
 
-  // spread new cards over the notes, one at a time
+  // spread new cards over the sources, one at a time
   const counts = new Map<number, number>();
   let left = takeNew;
   while (left > 0) {
     let gave = false;
-    for (const note of open) {
+    for (const source of open) {
       if (left === 0) break;
-      const used = counts.get(note.id) ?? 0;
-      if (used < note.unaskedCapacity) {
-        counts.set(note.id, used + 1);
+      const used = counts.get(source.id) ?? 0;
+      if (used < source.unaskedCapacity) {
+        counts.set(source.id, used + 1);
         left--;
         gave = true;
       }
@@ -215,7 +216,7 @@ export function buildSet(
   }
 
   const reuse = [...struggled.slice(0, takeStruggled), ...due.slice(0, takeDue), ...unseen.slice(0, takeUnseen)].map((c) => c.id);
-  const generate = open.filter((n) => counts.has(n.id)).map((n) => ({ noteId: n.id, count: counts.get(n.id)! }));
+  const generate = open.filter((n) => counts.has(n.id)).map((n) => ({ sourceId: n.id, count: counts.get(n.id)! }));
   return { reuse, generate, size: reuse.length + takeNew };
 }
 
