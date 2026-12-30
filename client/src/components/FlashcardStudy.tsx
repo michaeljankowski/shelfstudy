@@ -1,8 +1,13 @@
 import { useEffect, useRef, useState } from 'react';
 import axios from 'axios';
-import { ArrowLeft, LoaderCircle, Sparkles } from 'lucide-react';
-import { buildFlashcardSet, getClass, reviewFlashcard, updateClass } from '../api';
-import { Flashcard, FlashcardSet, Grade } from '../types';
+import { ArrowLeft, LoaderCircle, RotateCcw, Sparkles } from 'lucide-react';
+import { buildFlashcardSet, getClass, getFlashcardSetDetail, getFlashcardSets, resetFlashcards, reviewFlashcard, updateClass } from '../api';
+import { Flashcard, FlashcardSet, FlashcardSetSummary, Grade, SavedFlashcardSet } from '../types';
+import ConfirmDialog from './ConfirmDialog';
+import FlashcardSetHistory from './FlashcardSetHistory';
+import FlashcardSetList from './FlashcardSetList';
+import MathText from './MathText';
+import { formatSetDate } from '../utils/flashcardSets';
 import './FlashcardStudy.css';
 
 interface Props {
@@ -11,12 +16,41 @@ interface Props {
 }
 
 const MAX_RESPONSE_MS = 600_000;   // the server rejects anything longer
+const MIN_SET_SIZE = 10;
+const MAX_SET_SIZE = 40;
 const GRADES: { grade: Grade; label: string }[] = [
   { grade: 'again', label: 'Again' },
   { grade: 'hard', label: 'Hard' },
   { grade: 'good', label: 'Good' },
   { grade: 'easy', label: 'Easy' },
 ];
+
+// What is left in an earlier set: cards never answered, and cards whose last answer was a miss.
+const stillToAsk = (saved: SavedFlashcardSet) =>
+  saved.cards.filter((item) => item.answers.length === 0 || item.answers[item.answers.length - 1] === 'again');
+
+// An earlier set: how each card went, and a way to carry on with the cards that are left.
+function SavedSet({ saved, onContinue }: { saved: SavedFlashcardSet; onContinue: () => void }) {
+  const left = stillToAsk(saved);
+  const answered = saved.cards.filter((item) => item.answers.length > 0).length;
+  return (
+    <>
+      <div className="flashcard-saved-head">
+        <h3>{saved.prompt || 'All sources'}</h3>
+        <p>{formatSetDate(saved.createdAt)} · {saved.cards.length} {saved.cards.length === 1 ? 'card' : 'cards'} · {answered} answered</p>
+        {left.length > 0
+          ? <button type="button" onClick={onContinue}>Continue this set, {left.length} left</button>
+          : <p>Every card in this set has been answered.</p>}
+      </div>
+      <FlashcardSetList
+        cards={saved.cards}
+        answers={Object.fromEntries(saved.cards.map((item) => [item.id, item.answers]))}
+        waiting={new Set(left.map((item) => item.id))}
+        showUnreached
+      />
+    </>
+  );
+}
 
 function requestError(error: unknown, fallback: string) {
   const message = axios.isAxiosError(error) ? error.response?.data?.error : undefined;
@@ -32,9 +66,17 @@ export default function FlashcardStudy({ classId, onClose }: Props) {
   const [error, setError] = useState('');
   const [cardSet, setCardSet] = useState<FlashcardSet | null>(null);
   const [queue, setQueue] = useState<Flashcard[]>([]);
-  const [firstGrades, setFirstGrades] = useState<Record<number, Grade>>({});
+  const [answers, setAnswers] = useState<Record<number, Grade[]>>({});
+  const [sets, setSets] = useState<FlashcardSetSummary[]>([]);
+  const [viewing, setViewing] = useState<SavedFlashcardSet | null>(null);
+  const [opening, setOpening] = useState(false);
+  const [openError, setOpenError] = useState('');
   const [flipped, setFlipped] = useState(false);
   const [submitting, setSubmitting] = useState(false);
+  const [confirmingReset, setConfirmingReset] = useState(false);
+  const [resetting, setResetting] = useState(false);
+  const [resetError, setResetError] = useState('');
+  const [resetNote, setResetNote] = useState('');
   const shownAt = useRef(0);
 
   useEffect(() => {
@@ -44,6 +86,18 @@ export default function FlashcardStudy({ classId, onClose }: Props) {
       .catch(() => {});
     return () => { active = false; };
   }, [classId]);
+
+  // The earlier sets are shown on the dashboard, so they are read again each time the student returns to it.
+  // A failure leaves the list empty: the sets themselves still work without it.
+  const onDashboard = cardSet === null && viewing === null;
+  useEffect(() => {
+    if (!onDashboard) return;
+    let active = true;
+    getFlashcardSets(classId)
+      .then((response) => { if (active) setSets(response.data.sets); })
+      .catch(() => { if (active) setSets([]); });
+    return () => { active = false; };
+  }, [classId, onDashboard]);
 
   const saveExamDate = async (value: string) => {
     setExamDate(value);
@@ -55,6 +109,22 @@ export default function FlashcardStudy({ classId, onClose }: Props) {
     }
   };
 
+  const confirmReset = async () => {
+    setResetting(true);
+    setResetError('');
+    try {
+      const { data } = await resetFlashcards(classId);
+      setConfirmingReset(false);
+      setError('');
+      setSets([]);
+      setResetNote(`${data.deleted === 0 ? 'There were no cards in this class.' : `Deleted ${data.deleted} ${data.deleted === 1 ? 'card' : 'cards'}.`} Your next set is made from your sources.`);
+    } catch (resetFailure) {
+      setResetError(requestError(resetFailure, 'Could not reset the cards. Try again.'));
+    } finally {
+      setResetting(false);
+    }
+  };
+
   const startSet = async (event: React.FormEvent) => {
     event.preventDefault();
     if (loading) return;
@@ -63,13 +133,22 @@ export default function FlashcardStudy({ classId, onClose }: Props) {
       setError('Cards must be a whole number.');
       return;
     }
+    if (requested !== undefined && requested > MAX_SET_SIZE) {
+      setError(`Too many cards. A set holds up to ${MAX_SET_SIZE}.`);
+      return;
+    }
+    if (requested !== undefined && requested < MIN_SET_SIZE) {
+      setError(`A set has at least ${MIN_SET_SIZE} cards.`);
+      return;
+    }
     setLoading(true);
     setError('');
+    setResetNote('');
     try {
       const { data } = await buildFlashcardSet(classId, prompt.trim() || undefined, requested);
       setCardSet(data);
       setQueue(data.cards);
-      setFirstGrades({});
+      setAnswers({});
       setFlipped(false);
       shownAt.current = Date.now();
     } catch (buildError) {
@@ -88,7 +167,7 @@ export default function FlashcardStudy({ classId, onClose }: Props) {
     try {
       const responseMs = Math.min(MAX_RESPONSE_MS, Date.now() - shownAt.current);
       const { data } = await reviewFlashcard(current.id, grade, cardSet.sessionId, responseMs);
-      setFirstGrades((previous) => (current.id in previous ? previous : { ...previous, [current.id]: grade }));
+      setAnswers((previous) => ({ ...previous, [current.id]: [...(previous[current.id] ?? []), grade] }));
       setQueue(([head, ...rest]) => {
         // a missed card comes back requeueAfter cards later; anything else leaves the set
         if (grade === 'again' && data.requeueAfter !== null) rest.splice(Math.min(data.requeueAfter, rest.length), 0, head);
@@ -110,9 +189,36 @@ export default function FlashcardStudy({ classId, onClose }: Props) {
     setError('');
   };
 
+  const openSet = async (setId: string) => {
+    if (opening) return;
+    setOpening(true);
+    setOpenError('');
+    try {
+      const { data } = await getFlashcardSetDetail(classId, setId);
+      setViewing(data);
+    } catch (openFailure) {
+      setOpenError(requestError(openFailure, 'Could not open that set. Try again.'));
+    } finally {
+      setOpening(false);
+    }
+  };
+
+  const continueSet = (saved: SavedFlashcardSet) => {
+    const cards = saved.cards.map(({ id, front, back }) => ({ id, front, back }));
+    const left = new Set(stillToAsk(saved).map((item) => item.id));
+    setCardSet({ sessionId: saved.id, size: cards.length, cards });
+    setQueue(cards.filter((item) => left.has(item.id)));
+    setAnswers(Object.fromEntries(saved.cards.map((item) => [item.id, item.answers])));
+    setViewing(null);
+    setFlipped(false);
+    setError('');
+    shownAt.current = Date.now();
+  };
+
   const total = cardSet?.cards.length ?? 0;
   const done = total - new Set(queue.map((card) => card.id)).size;
-  const missed = Object.values(firstGrades).filter((grade) => grade === 'again').length;
+  const waiting = new Set(queue.map((card) => card.id));
+  const missed = Object.values(answers).filter(([first]) => first === 'again').length;
 
   return (
     <section className="flashcard-study" aria-labelledby="flashcard-study-title">
@@ -130,12 +236,33 @@ export default function FlashcardStudy({ classId, onClose }: Props) {
             End set
           </button>
         )}
+        {!cardSet && viewing && (
+          <button type="button" className="flashcard-study-regenerate" onClick={() => setViewing(null)}>
+            All sets
+          </button>
+        )}
       </header>
 
-      <div className="flashcard-study-body">
-        {!cardSet && (
+      {confirmingReset && (
+        <ConfirmDialog
+          title="Reset flash cards for this class?"
+          confirmLabel="Reset all cards"
+          busyLabel="Resetting…"
+          icon={<RotateCcw size={16} />}
+          busy={resetting}
+          error={resetError}
+          onCancel={() => setConfirmingReset(false)}
+          onConfirm={() => void confirmReset()}
+        >
+          <p>This deletes every flash card in this class and your progress on them. This cannot be undone.</p>
+          <p>Your sources, chats and exam date stay. The next set you build is made entirely from your sources.</p>
+        </ConfirmDialog>
+      )}
+
+      <div className={`flashcard-study-body${cardSet || viewing ? ' has-set' : ''}`}>
+        {!cardSet && !viewing && (
           <>
-            <form className="flashcard-config" onSubmit={startSet}>
+            <form className="flashcard-config" onSubmit={startSet} noValidate>
               <label className="flashcard-config-focus">
                 <span>What should the new cards cover?</span>
                 <input
@@ -175,6 +302,19 @@ export default function FlashcardStudy({ classId, onClose }: Props) {
               {examError && <p role="alert">{examError}</p>}
             </div>
 
+            <div className="flashcard-reset">
+              <div>
+                <strong>Start over</strong>
+                <p>Delete every card in this class and your progress on them, so the next set is all new.</p>
+              </div>
+              <button type="button" onClick={() => { setResetError(''); setConfirmingReset(true); }} disabled={loading}>
+                <RotateCcw size={16} />
+                Reset cards
+              </button>
+            </div>
+
+            {resetNote && <p className="flashcard-reset-note" role="status">{resetNote}</p>}
+
             {loading && (
               <div className="flashcard-study-state" role="status">
                 <LoaderCircle className="flashcard-study-spinner" size={28} />
@@ -190,7 +330,10 @@ export default function FlashcardStudy({ classId, onClose }: Props) {
               </div>
             )}
 
-            {!loading && !error && (
+            {!loading && !error && sets.length > 0 && <FlashcardSetHistory sets={sets} onOpen={(setId) => void openSet(setId)} />}
+            {!loading && !error && openError && <p className="flashcard-answer-error" role="alert">{openError}</p>}
+
+            {!loading && !error && sets.length === 0 && (
               <div className="flashcard-study-state">
                 <h3>Build a study set</h3>
                 <p>A set mixes cards you struggled with, new material, and cards that are due. Leave the size on Auto to match your sources.</p>
@@ -201,6 +344,7 @@ export default function FlashcardStudy({ classId, onClose }: Props) {
 
         {cardSet && current && (
           <>
+            {cardSet.notice && <p className="flashcard-set-notice" role="status">{cardSet.notice}</p>}
             <div className="flashcard-study-progress">
               <span>{done} of {total} done</span>
               <div className="flashcard-study-progress-track" aria-hidden="true">
@@ -215,7 +359,7 @@ export default function FlashcardStudy({ classId, onClose }: Props) {
               onClick={() => setFlipped((value) => !value)}
             >
               <span className="flashcard-side-label">{flipped ? 'Answer' : 'Question'}</span>
-              <span className="flashcard-content">{flipped ? current.back : current.front}</span>
+              <span className="flashcard-content"><MathText>{flipped ? current.back : current.front}</MathText></span>
               <span className="flashcard-hint">Click or press Space to {flipped ? 'see the question' : 'reveal the answer'}</span>
             </button>
 
@@ -227,6 +371,7 @@ export default function FlashcardStudy({ classId, onClose }: Props) {
               ))}
             </div>
             {error && <p className="flashcard-answer-error" role="alert">{error}</p>}
+            <FlashcardSetList cards={cardSet.cards} answers={answers} waiting={waiting} currentId={current.id} />
           </>
         )}
 
@@ -239,6 +384,11 @@ export default function FlashcardStudy({ classId, onClose }: Props) {
             </p>
             <button type="button" onClick={endSet}>Build another set</button>
           </div>
+        )}
+        {cardSet && !current && <FlashcardSetList cards={cardSet.cards} answers={answers} waiting={waiting} />}
+
+        {!cardSet && viewing && (
+          <SavedSet saved={viewing} onContinue={() => continueSet(viewing)} />
         )}
       </div>
     </section>
