@@ -1,10 +1,11 @@
-import { ChangeEvent, ReactNode, useEffect, useMemo, useRef, useState } from 'react';
+import { ChangeEvent, FormEvent, KeyboardEvent as ReactKeyboardEvent, ReactNode, useEffect, useMemo, useRef, useState } from 'react';
 import axios from 'axios';
-import { ArrowLeft, ChevronDown, ChevronLeft, ChevronRight, ExternalLink, FileText, Image as ImageIcon, Link2, LoaderCircle, Plus, StickyNote, Upload, X } from 'lucide-react';
-import { getOfficePreview, uploadNote } from '../api';
+import { ArrowLeft, ChevronDown, ChevronLeft, ChevronRight, EllipsisVertical, ExternalLink, FileText, Image as ImageIcon, Link2, LoaderCircle, Pencil, Plus, Sigma, StickyNote, Trash2, Upload, X } from 'lucide-react';
+import { deleteNote, getOfficePreview, renameNote, rereadNote, uploadNote } from '../api';
 import { SOURCE_INPUT_ACCEPT, validateSourceForSelection } from '../config/sourceFormats';
 import { Note, OfficePreview } from '../types';
 import { useNoteFileUrl } from '../utils/useNoteFileUrl';
+import ConfirmDialog from './ConfirmDialog';
 import RichNoteEditor from './RichNoteEditor';
 import './SourceTree.css';
 
@@ -76,6 +77,68 @@ function buildOfficePages(preview: OfficePreview): string[] {
   return pages
     .filter((page) => page.length > 0)
     .map((page, index) => officePageHtml(head, page.join(''), preview.kind, index + 1));
+}
+
+const MAX_NAME_LENGTH = 200;
+
+function errorMessage(err: unknown, fallback: string) {
+  const message = axios.isAxiosError(err) ? err.response?.data?.error : undefined;
+  return typeof message === 'string' && message ? message : fallback;
+}
+
+// Rename and Delete for one source. Opens from the three dots; Escape or a click elsewhere closes it.
+function SourceMenu({ name, busy, onRename, onReread, onDelete }: { name: string; busy: boolean; onRename: () => void; onReread?: () => void; onDelete: () => void }) {
+  const [open, setOpen] = useState(false);
+  const wrapRef = useRef<HTMLDivElement>(null);
+  const triggerRef = useRef<HTMLButtonElement>(null);
+
+  useEffect(() => {
+    if (!open) return;
+    wrapRef.current?.querySelector<HTMLButtonElement>('[role="menuitem"]')?.focus();
+    const closeOnOutside = (event: PointerEvent) => {
+      if (!wrapRef.current?.contains(event.target as Node)) setOpen(false);
+    };
+    document.addEventListener('pointerdown', closeOnOutside);
+    return () => document.removeEventListener('pointerdown', closeOnOutside);
+  }, [open]);
+
+  const close = (restoreFocus: boolean) => {
+    setOpen(false);
+    if (restoreFocus) triggerRef.current?.focus();
+  };
+
+  const onMenuKeyDown = (event: ReactKeyboardEvent<HTMLDivElement>) => {
+    const items = Array.from(event.currentTarget.querySelectorAll<HTMLButtonElement>('[role="menuitem"]'));
+    const index = items.indexOf(document.activeElement as HTMLButtonElement);
+    if (event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); close(true); }
+    else if (event.key === 'ArrowDown') { event.preventDefault(); items[(index + 1) % items.length]?.focus(); }
+    else if (event.key === 'ArrowUp') { event.preventDefault(); items[(index - 1 + items.length) % items.length]?.focus(); }
+    else if (event.key === 'Tab') setOpen(false);
+  };
+
+  return (
+    <div className="source-tree-menu-wrap" ref={wrapRef}>
+      <button
+        ref={triggerRef}
+        type="button"
+        className="source-tree-menu-trigger"
+        aria-label={`Actions for ${name}`}
+        aria-haspopup="menu"
+        aria-expanded={open}
+        disabled={busy}
+        onClick={() => setOpen((value) => !value)}
+      ><EllipsisVertical size={18} /></button>
+      {open && (
+        <div className="source-tree-menu" role="menu" aria-label={`Actions for ${name}`} onKeyDown={onMenuKeyDown}>
+          <button type="button" role="menuitem" onClick={() => { close(false); onRename(); }}><Pencil size={16} />Rename</button>
+          {onReread && (
+            <button type="button" role="menuitem" title="Read the pages with AI vision. Use it when formulas come out garbled." onClick={() => { close(false); onReread(); }}><Sigma size={16} />Re-read for formulas</button>
+          )}
+          <button type="button" role="menuitem" className="danger" onClick={() => { close(false); onDelete(); }}><Trash2 size={16} />Delete</button>
+        </div>
+      )}
+    </div>
+  );
 }
 
 function SourcePreview({ note, onClose }: { note: Note; onClose: () => void }) {
@@ -187,6 +250,13 @@ export default function SourceTree({ classId, notes, loading, loadError, selecte
   const [success, setSuccess] = useState('');
   const [dragActive, setDragActive] = useState(false);
   const [previewNote, setPreviewNote] = useState<Note | null>(null);
+  const [renamingId, setRenamingId] = useState<number | null>(null);
+  const [renameValue, setRenameValue] = useState('');
+  const [rereadingId, setRereadingId] = useState<number | null>(null);
+  const [deleteTarget, setDeleteTarget] = useState<Note | null>(null);
+  const [deleting, setDeleting] = useState(false);
+  const [deleteError, setDeleteError] = useState('');
+  const renameSettledRef = useRef(false);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const selectTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
@@ -210,6 +280,59 @@ export default function SourceTree({ classId, notes, loading, loadError, selecte
   const handleNoteDoubleClick = (note: Note) => {
     if (selectTimerRef.current) clearTimeout(selectTimerRef.current);
     setPreviewNote(note);
+  };
+
+  const startRename = (note: Note) => {
+    renameSettledRef.current = false;
+    setError(''); setSuccess('');
+    setRenameValue(note.filename ?? '');
+    setRenamingId(note.id);
+  };
+
+  // Enter and clicking away both save; Escape and an unchanged or empty name just close the field.
+  const finishRename = async (note: Note, save: boolean) => {
+    if (renameSettledRef.current) return;
+    renameSettledRef.current = true;
+    const name = renameValue.trim();
+    setRenamingId(null);
+    if (!save || !name || name === note.filename) return;
+    try {
+      await renameNote(note.id, name);
+      onNoteUploaded();
+      setSuccess(`Renamed to ${name}.`);
+    } catch (err) {
+      setError(errorMessage(err, 'Could not rename this source. Please try again.'));
+    }
+  };
+
+  // The vision model reads the pages again and the saved text is replaced; it takes up to a minute.
+  const startReread = async (note: Note) => {
+    setError(''); setSuccess(''); setRereadingId(note.id);
+    try {
+      await rereadNote(note.id);
+      onNoteUploaded();
+      setSuccess(`${note.filename ?? 'Untitled'} was read again. Chat and new flash cards will use the new text.`);
+    } catch (err) {
+      setError(errorMessage(err, 'Could not read this source. Please try again.'));
+    } finally { setRereadingId(null); }
+  };
+
+  const canReread = (note: Note) => note.file_type === 'application/pdf' || Boolean(note.file_type?.startsWith('image/'));
+
+  const confirmDelete = async () => {
+    if (!deleteTarget) return;
+    setDeleting(true); setDeleteError('');
+    try {
+      await deleteNote(deleteTarget.id);
+      // a deleted source cannot stay selected for the next question
+      if (selectedNoteId === deleteTarget.id) onNoteClick(deleteTarget);
+      if (previewNote?.id === deleteTarget.id) setPreviewNote(null);
+      onNoteUploaded();
+      setSuccess(`${deleteTarget.filename ?? 'Untitled'} was deleted.`);
+      setDeleteTarget(null);
+    } catch (err) {
+      setDeleteError(errorMessage(err, 'Could not delete this source. Please try again.'));
+    } finally { setDeleting(false); }
   };
 
   const documents = notes.filter((note) => !note.file_type?.startsWith('image/') && note.file_type !== 'text/html');
@@ -288,23 +411,68 @@ export default function SourceTree({ classId, notes, loading, loadError, selecte
                 </div>
               )}
               {group.key === 'links' ? <p className="source-tree-empty">Links are coming soon. Add a file or create a note for now.</p> : loading ? <p className="source-tree-empty source-tree-loading" role="status"><LoaderCircle size={15} className="source-tree-spin" />Loading sources…</p> : items.length === 0 ? <p className="source-tree-empty">No {group.label.toLowerCase()} yet.</p> : items.map((note) => (
-                <button
-                  key={note.id}
-                  type="button"
-                  className={`source-tree-item${selectedNoteId === note.id ? ' selected' : ''}`}
-                  aria-pressed={selectedNoteId === note.id}
-                  onClick={() => handleNoteClick(note)}
-                  onDoubleClick={() => handleNoteDoubleClick(note)}
-                >
-                  <span className="source-tree-item-name">{note.filename ?? 'Untitled'}</span>
-                  <span className="source-tree-item-date">{new Date(note.created_at).toLocaleDateString()}</span>
-                </button>
+                <div key={note.id} className="source-tree-row">
+                  {renamingId === note.id ? (
+                    <form className="source-tree-rename" onSubmit={(event: FormEvent) => { event.preventDefault(); void finishRename(note, true); }}>
+                      <input
+                        type="text"
+                        autoFocus
+                        value={renameValue}
+                        maxLength={MAX_NAME_LENGTH}
+                        aria-label={`New name for ${note.filename ?? 'Untitled'}`}
+                        onChange={(event) => setRenameValue(event.target.value)}
+                        onFocus={(event) => event.currentTarget.select()}
+                        onBlur={() => void finishRename(note, true)}
+                        onKeyDown={(event) => { if (event.key === 'Escape') { event.stopPropagation(); void finishRename(note, false); } }}
+                      />
+                    </form>
+                  ) : (
+                    <>
+                      <button
+                        type="button"
+                        className={`source-tree-item${selectedNoteId === note.id ? ' selected' : ''}`}
+                        aria-pressed={selectedNoteId === note.id}
+                        onClick={() => handleNoteClick(note)}
+                        onDoubleClick={() => handleNoteDoubleClick(note)}
+                      >
+                        <span className="source-tree-item-name">{note.filename ?? 'Untitled'}</span>
+                        {rereadingId === note.id
+                          ? <span className="source-tree-item-date source-tree-reading" role="status"><LoaderCircle size={13} className="source-tree-spin" />Reading…</span>
+                          : <span className="source-tree-item-date">{new Date(note.created_at).toLocaleDateString()}</span>}
+                      </button>
+                      <SourceMenu
+                        name={note.filename ?? 'Untitled'}
+                        busy={rereadingId === note.id}
+                        onRename={() => startRename(note)}
+                        onReread={canReread(note) ? () => void startReread(note) : undefined}
+                        onDelete={() => { setDeleteError(''); setDeleteTarget(note); }}
+                      />
+                    </>
+                  )}
+                </div>
               ))}
             </div>}
           </div>;
         })}
       </section>
       {previewNote && <SourcePreview note={previewNote} onClose={() => setPreviewNote(null)} />}
+      {deleteTarget && (
+        <ConfirmDialog
+          title="Delete this source?"
+          confirmLabel="Delete source"
+          busyLabel="Deleting…"
+          icon={<Trash2 size={16} />}
+          busy={deleting}
+          error={deleteError}
+          onCancel={() => setDeleteTarget(null)}
+          onConfirm={() => void confirmDelete()}
+        >
+          <p>
+            <strong>{deleteTarget.filename ?? 'Untitled'}</strong> will be removed from this class, and chat and flash cards will stop using it.
+            Flash cards already made from it stay.
+          </p>
+        </ConfirmDialog>
+      )}
       {showEditor && (
         <RichNoteEditor
           classId={classId}

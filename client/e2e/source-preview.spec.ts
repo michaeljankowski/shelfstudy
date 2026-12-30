@@ -26,7 +26,7 @@ async function openPreview(page: import('@playwright/test').Page) {
   await page.goto('/folders/3/classes/7');
   await page.getByRole('button', { name: 'View all sources' }).click();
   await page.getByRole('button', { name: /Photos/ }).click();
-  await page.getByRole('button', { name: /diagram\.png/ }).dblclick();
+  await page.getByRole('button', { name: /^diagram\.png/ }).dblclick();
 }
 
 test('opens a source through a short-lived signed URL', async ({ page }) => {
