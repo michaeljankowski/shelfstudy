@@ -232,6 +232,32 @@ describe('POST /api/chat memory', () => {
   });
 });
 
+describe('POST /api/chat isolation between chats', () => {
+  const OTHER = '22222222-2222-4222-8222-222222222222';
+
+  it("never puts another chat's messages or summary in a new chat's prompt", async () => {
+    db.chat_sessions.push({
+      id: OTHER, owner_id: 'user-a', class_id: 10, kind: 'general', status: 'active',
+      summary: null, summary_through_message_id: null,
+    });
+    db.chat_sessions[0].summary = 'Student asked about the light bulb quiz.';
+    db.chat_sessions[0].summary_through_message_id = 0;
+    await send('user-a', 'Quiz me on light bulbs and memoryless lifetimes', 1);
+
+    await send('user-a', 'Remember this: my name is Priya', 2, OTHER);
+    const prompt = JSON.stringify(chatCalls().at(-1)![0].messages);
+    expect(prompt).toContain('Remember this: my name is Priya');
+    expect(prompt).not.toContain('light bulb');
+    expect(prompt).not.toContain('memoryless');
+  });
+
+  it('tells the model not to answer greetings and preferences from the sources', async () => {
+    await send('user-a', 'Remember this: my name is Priya and I want two-sentence answers.', 1);
+    const system = String(chatCalls().at(-1)![0].messages[0].content);
+    expect(system).toContain('gets a one-sentence acknowledgement');
+  });
+});
+
 describe('POST /api/chat retrieval', () => {
   const longNote = (topic: string, n: number) => Array.from({ length: n }, (_, i) => `${topic} fact ${i}: ${topic} behaves in way ${i}.`).join('\n\n');
 
