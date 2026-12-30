@@ -73,3 +73,32 @@ export function passageOf(evidence: string, passages: { chunkIndex: number; cont
   const hit = passages.find((passage) => normalizeEvidence(passage.content).includes(quote));
   return (hit ?? passages[0])?.chunkIndex ?? null;
 }
+
+export interface PassageTarget {
+  chunkIndex: number;
+  content: string;
+  count: number;   // new cards to make from this passage
+}
+
+// A model that is handed a whole chapter copies its evidence quotes less reliably and writes about
+// the start of it. Passages are grouped into calls of a few cards over a few thousand characters,
+// in order, and a passage is never split.
+export function batchPassages(targets: PassageTarget[], limits: { maxCards: number; maxChars: number }): PassageTarget[][] {
+  const batches: PassageTarget[][] = [];
+  let current: PassageTarget[] = [];
+  let cards = 0;
+  let chars = 0;
+  for (const target of targets) {
+    if (current.length > 0 && (cards >= limits.maxCards || chars + target.content.length > limits.maxChars)) {
+      batches.push(current);
+      current = [];
+      cards = 0;
+      chars = 0;
+    }
+    current.push(target);
+    cards += target.count;
+    chars += target.content.length;
+  }
+  if (current.length > 0) batches.push(current);
+  return batches;
+}

@@ -23,7 +23,8 @@ export interface SchedulerConfig {
     minSize: number;
     maxSize: number;               // max when the prompt asks for a size
     contentMaxSize: number;        // max when size comes from the content
-    charsPerCard: number;
+    charsPerCard: number;          // sets the size on Auto, and how many cards a passage can give on Auto
+    explicitCharsPerCard: number;  // how many a passage can give when the student names a size
     mix: { struggled: number; unasked: number; due: number };
   };
   session: { firstReaskGap: number; laterReaskGap: number };
@@ -48,6 +49,7 @@ export const DEFAULT_CONFIG: SchedulerConfig = {
     maxSize: 40,
     contentMaxSize: 30,
     charsPerCard: 800,
+    explicitCharsPerCard: 150,
     mix: { struggled: 0.4, unasked: 0.4, due: 0.2 },
   },
   session: { firstReaskGap: 3, laterReaskGap: 2 },
