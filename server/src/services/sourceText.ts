@@ -16,3 +16,10 @@ export function normalizeExtractedText(rawText: string): string {
   }
   return normalizedText;
 }
+
+// Page markers such as "-- 1 of 2 --" are all a scanned PDF yields, so they do not count as text.
+export function hasUsefulText(value: string | null): value is string {
+  if (!value) return false;
+  const withoutPageMarkers = value.replace(/--\s*\d+\s+of\s+\d+\s*--/gi, '').trim();
+  return withoutPageMarkers.length >= 20;
+}

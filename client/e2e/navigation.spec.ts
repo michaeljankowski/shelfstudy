@@ -34,6 +34,7 @@ test.beforeEach(async ({ page }) => {
   await page.route(/\/api\/assignments(\?.*)?$/, (route) => route.fulfill({ json: [] }));
   await page.route('**/api/study-sessions', (route) => route.fulfill({ json: [] }));
   await page.route('**/api/flashcards/**', (route) => route.fulfill({ json: [] }));
+  await page.route('**/api/flashcards/class/*/sets', (route) => route.fulfill({ json: { sets: [] } }));
 });
 
 const search = (page: Page) => page.getByRole('combobox', { name: 'Search folders and classes' });

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { chunkSources, limitToNotes, passageOf } from './flashcardSources.js';
+import { batchPassages, chunkSources, limitToNotes, passageOf } from './flashcardSources.js';
 
 const chunk = (note_id: number, chunk_index: number, length = 2_400) => ({ note_id, chunk_index, content: 'a'.repeat(length) });
 const capacities = (sources: { noteId: number; chunkIndex: number; capacity: number }[]) =>
@@ -60,5 +60,30 @@ describe('passageOf', () => {
   it('falls back to the first passage when no single passage holds the quote', () => {
     expect(passageOf('ATP. The Krebs', passages)).toBe(0);
     expect(passageOf('anything', [])).toBeNull();
+  });
+});
+
+describe('batchPassages', () => {
+  const target = (chunkIndex: number, count: number, length = 2_400) => ({ chunkIndex, content: 'a'.repeat(length), count });
+
+  it('closes a call once it has enough cards, keeping passages in order', () => {
+    const batches = batchPassages([0, 1, 2, 3, 4, 5].map((i) => target(i, 3)), { maxCards: 8, maxChars: 100_000 });
+    expect(batches.map((batch) => batch.map((t) => t.chunkIndex))).toEqual([[0, 1, 2], [3, 4, 5]]);
+  });
+
+  it('closes a call before it would pass the character limit', () => {
+    const batches = batchPassages([0, 1, 2, 3].map((i) => target(i, 1)), { maxCards: 100, maxChars: 5_000 });
+    expect(batches.map((batch) => batch.length)).toEqual([2, 2]);
+  });
+
+  it('still sends a passage that is bigger than the limit, alone', () => {
+    const batches = batchPassages([target(0, 1, 9_000), target(1, 1)], { maxCards: 8, maxChars: 5_000 });
+    expect(batches.map((batch) => batch.map((t) => t.chunkIndex))).toEqual([[0], [1]]);
+  });
+
+  it('gives no batches for no passages, and keeps every passage exactly once', () => {
+    expect(batchPassages([], { maxCards: 8, maxChars: 1_000 })).toEqual([]);
+    const all = Array.from({ length: 11 }, (_, i) => target(i, 2));
+    expect(batchPassages(all, { maxCards: 8, maxChars: 12_000 }).flat().map((t) => t.chunkIndex)).toEqual(all.map((t) => t.chunkIndex));
   });
 });
