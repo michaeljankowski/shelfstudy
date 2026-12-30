@@ -26,6 +26,8 @@ app.get('/', (req, res) => {
 
 app.use('/api', requireAuth, apiRateLimit);
 app.use('/api/classes', classesRouter);
+// Re-reading a source is a paid vision call, so it gets the stricter limit too.
+app.use('/api/notes/:id/reread', aiRateLimit);
 app.use('/api/notes', uploadRateLimit, notesRouter);
 app.use('/api/chat', aiRateLimit, chatRouter);
 app.use('/api/folders', foldersRouter);
