@@ -1,5 +1,5 @@
 import axios from 'axios';
-import { Assignment, ChatSession, Class, FlashcardReviewResult, FlashcardSet, Folder, Grade, Note, OfficePreview, StoredChatMessage, StudyPlanContext, StudySession } from './types';
+import { Assignment, ChatSession, Class, FlashcardReviewResult, FlashcardSet, FlashcardSetSummary, Folder, Grade, Note, OfficePreview, SavedFlashcardSet, StoredChatMessage, StudyPlanContext, StudySession } from './types';
 import { supabase } from './config/supabase';
 
 const API_BASE = '/api';
@@ -63,6 +63,12 @@ export const uploadNote = (classId: number, file: File) => {
 export const deleteNote = (noteId: number) =>
   axios.delete(`${API_BASE}/notes/${noteId}`);
 
+export const rereadNote = (noteId: number) =>
+  axios.post<Note>(`${API_BASE}/notes/${noteId}/reread`);
+
+export const renameNote = (noteId: number, filename: string) =>
+  axios.patch<Note>(`${API_BASE}/notes/${noteId}`, { filename });
+
 export const getOfficePreview = (noteId: number) =>
   axios.get<OfficePreview>(`${API_BASE}/notes/${noteId}/preview`);
 
@@ -108,6 +114,15 @@ export const generateQuiz = (classId: number, numQuestions: number = 5) =>
 
 export const buildFlashcardSet = (classId: number, prompt?: string, size?: number) =>
   axios.post<FlashcardSet>(`${API_BASE}/flashcards/sets`, { classId, prompt, size });
+
+export const getFlashcardSets = (classId: number) =>
+  axios.get<{ sets: FlashcardSetSummary[] }>(`${API_BASE}/flashcards/class/${classId}/sets`);
+
+export const getFlashcardSetDetail = (classId: number, setId: string) =>
+  axios.get<SavedFlashcardSet>(`${API_BASE}/flashcards/class/${classId}/sets/${setId}`);
+
+export const resetFlashcards = (classId: number) =>
+  axios.delete<{ deleted: number }>(`${API_BASE}/flashcards/class/${classId}`);
 
 export const reviewFlashcard = (id: number, grade: Grade, sessionId: string, responseMs?: number) =>
   axios.post<FlashcardReviewResult>(`${API_BASE}/flashcards/${id}/review`, { grade, sessionId, responseMs });

@@ -67,6 +67,26 @@ export interface Class {
     sessionId: string;
     size: number;
     cards: Flashcard[];
+    notice?: string;   // why the set is shorter than planned
+  }
+
+  export interface FlashcardSetSummary {
+    id: string;
+    prompt: string | null;
+    createdAt: string;
+    size: number;
+    answered: number;
+  }
+
+  export interface SavedFlashcard extends Flashcard {
+    answers: Grade[];   // every answer given in this set, in order
+  }
+
+  export interface SavedFlashcardSet {
+    id: string;
+    prompt: string | null;
+    createdAt: string;
+    cards: SavedFlashcard[];
   }
 
   export interface FlashcardReviewResult {
