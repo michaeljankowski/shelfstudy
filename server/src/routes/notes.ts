@@ -8,6 +8,7 @@ import { validateUploadedSource } from '../services/sourceValidation.js';
 import { BROWSER_URL_TTL_SECONDS, deleteImage, downloadSource, signSourceUrl, uploadSource } from '../services/storage.js';
 import { authenticatedUserId } from '../middleware/auth.js';
 import { indexNote } from '../services/retrieval.js';
+import { readSourceWithVision } from '../services/openai.js';
 
 const router = Router();
 
@@ -228,6 +229,75 @@ router.get('/:id', async (req, res) => {
   } catch (error: any) {
     console.error('Error fetching note:', error.message);
     res.status(404).json({ error: 'Note not found' });
+  }
+});
+
+// Reads the pages with the vision model and replaces the saved text, for sources whose formulas
+// came out of the PDF text layer as garbage. The limiter in index.ts is the AI one: each call is paid.
+router.post('/:id/reread', async (req, res) => {
+  try {
+    const ownerId = authenticatedUserId(req);
+    const id = Number(req.params.id);
+    if (!Number.isSafeInteger(id) || id <= 0) return res.status(400).json({ error: 'Invalid note id' });
+
+    const { data: note } = await supabase
+      .from('notes')
+      .select('id, class_id, file_type, image_url, extracted_text')
+      .eq('id', id)
+      .eq('owner_id', ownerId)
+      .maybeSingle();
+    if (!note) return res.status(404).json({ error: 'Note not found' });
+
+    const type: string = note.file_type ?? '';
+    if (type !== 'application/pdf' && !type.startsWith('image/')) {
+      return res.status(400).json({ error: 'Only PDFs and images can be re-read.' });
+    }
+
+    try {
+      await readSourceWithVision(note, ownerId);
+    } catch (readError: any) {
+      // only the status: the full error can carry a signed link
+      console.error('Re-reading a source failed:', readError?.status ?? readError?.code ?? readError?.name);
+      return res.status(502).json({ error: 'Could not read this source. Try again in a moment.' });
+    }
+
+    const { data, error } = await supabase.from('notes').select(NOTE_COLUMNS).eq('id', id).eq('owner_id', ownerId).single();
+    if (error) throw error;
+    res.json(data);
+  } catch (error: any) {
+    console.error('Error re-reading note:', error.message);
+    res.status(500).json({ error: 'Failed to re-read note' });
+  }
+});
+
+const MAX_FILENAME_LENGTH = 200;
+
+// Only the name changes: the stored file, its text and its passages keep working under the new name.
+router.patch('/:id', async (req, res) => {
+  try {
+    const ownerId = authenticatedUserId(req);
+    const id = Number(req.params.id);
+    const filename = typeof req.body?.filename === 'string' ? req.body.filename.trim() : '';
+
+    if (!Number.isSafeInteger(id) || id <= 0) return res.status(400).json({ error: 'Invalid note id' });
+    if (!filename || filename.length > MAX_FILENAME_LENGTH || /[\u0000-\u001f\u007f]/.test(filename)) {
+      return res.status(400).json({ error: `Name must be 1 to ${MAX_FILENAME_LENGTH} characters, on one line.` });
+    }
+
+    const { data, error } = await supabase
+      .from('notes')
+      .update({ filename })
+      .eq('id', id)
+      .eq('owner_id', ownerId)
+      .select(NOTE_COLUMNS)
+      .maybeSingle();
+
+    if (error) throw error;
+    if (!data) return res.status(404).json({ error: 'Note not found' });
+    res.json(data);
+  } catch (error: any) {
+    console.error('Error renaming note:', error.message);
+    res.status(500).json({ error: 'Failed to rename note' });
   }
 });
 
